@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildWorld, updateWorld, updateGrass, world, frameAt, mkF, softTex, groundY } from './world.js';
 import { setEnvMap, WEAPONS } from './rider.js';
+import { loadModels } from './bike.js';
 import { Race } from './race.js';
 import { clamp, lerp, smooth, damp } from './noise.js';
 
@@ -351,6 +352,7 @@ function frame() {
   const simOn = state === 'race' || state === 'results' || state === 'wrecked';
   const dt = simOn ? real * ts : 0;
   if (simOn) race.update(dt, readInput()); else readInput();
+  for (const r of race.racers) r.rider.sync && r.rider.sync();
   updateCamera(real);
   const focusS = player.state === 'ride' ? player.s : player.crash ? player.s : player.s;
   updateGrass(focusS);
@@ -366,6 +368,8 @@ function frame() {
 const nextFrame = () => new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, 40); });
 (async function boot() {
   await buildWorld(scene, renderer, async (msg, pct) => { $('loadMsg').textContent = msg; $('lfill').style.width = pct + '%'; await nextFrame(); await nextFrame(); });
+  $('loadMsg').textContent = 'Loading riders…'; $('lfill').style.width = '96%';
+  await loadModels('assets/');
   sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: .09, map: softTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   sparks.frustumCulled = false; scene.add(sparks);
   race = new Race(scene, hooks); player = race.player;

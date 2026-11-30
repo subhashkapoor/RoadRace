@@ -2,6 +2,8 @@
 // Static parts are merged into one mesh per material to keep draw calls low (7 bikes on screen).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const V3 = THREE.Vector3;
 const { PI } = Math;
@@ -239,7 +241,7 @@ export function makeBike({ paint, number }) {
 
 /* ---------------- rider ---------------- */
 // Joint layout is shared with the poses in rider.js: shoulders at (±.22,.44), upper arm .3, forearm .3, hips at (±.12,-.04), thigh and shin .44.
-export function makeRider({ jacket, helmet, accent, hair = false }) {
+function makeProceduralRider({ jacket, helmet, accent, hair = false }) {
   const M = sharedMats();
   const accentHex = accent || (luminance(jacket) > .4 ? '#15161a' : '#f2efe6');
   const suit = physical({ color: jacket, roughness: .48, clearcoat: .35, clearcoatRoughness: .35, sheen: .4, sheenColor: new THREE.Color(jacket) }, .6);
@@ -271,8 +273,7 @@ export function makeRider({ jacket, helmet, accent, hair = false }) {
   const H = new Parts()
     .add(new THREE.SphereGeometry(.152, 32, 22), shell, [0, .15, .0], [0, 0, 0], [1, 1.02, 1.12])
     .add(new THREE.SphereGeometry(.158, 28, 12, PI / 2 - .82, 1.64, 1.12, .58), M.visor, [0, .15, .0], [0, 0, 0], [1, 1.02, 1.12])
-    .add(new THREE.TorusGeometry(.154, .013, 6, 40, PI), trim, [.035, .15, 0], [0, PI / 2, 0], [1, 1.03, 1.13])
-    .add(new THREE.TorusGeometry(.154, .013, 6, 40, PI), trim, [-.035, .15, 0], [0, PI / 2, 0], [1, 1.03, 1.13])
+    .add(new THREE.SphereGeometry(.1535, 40, 4, 0, PI * 2, PI / 2 - .1, .2), trim, [0, .15, .0], [0, 0, PI / 2], [1.02, 1, 1.12]) // painted band front-to-back
     .add(new THREE.BoxGeometry(.13, .025, .07), shell, [0, .27, -.13], [.45, 0, 0])                  // spoiler
     .add(new THREE.BoxGeometry(.07, .03, .02), M.plastic, [0, .05, .16], [.3, 0, 0])                  // chin vent
     .add(new THREE.CylinderGeometry(.11, .12, .05, 18), M.leatherBlack, [0, .01, 0]);                 // neck roll
@@ -314,4 +315,141 @@ export function makeRider({ jacket, helmet, accent, hair = false }) {
       .build(kn);
   }
   return { group, J, hair: hairPivot, weapon: null };
+}
+
+/* ---------------- licensed models (see ASSETS.md) ---------------- */
+// assets/models.json lists which glTF files to use; a missing entry falls back to the procedural model.
+let riderAsset = null;
+export async function loadModels(base) {
+  let manifest;
+  try { manifest = await (await fetch(base + 'models.json')).json(); } catch { return; }
+  const loader = new GLTFLoader();
+  if (manifest.rider) {
+    try { riderAsset = prepareRider(await loader.loadAsync(base + manifest.rider)); }
+    catch (e) { console.warn('Rider model failed to load; using the procedural rider.', e); }
+  }
+}
+
+/** Paint zones from skin weights: red = suit, green = accent (forearms, shoulders), blue = black (gloves, boots, head). */
+function prepareRider(gltf) {
+  const scene = gltf.scene;
+  let skinned = null;
+  scene.traverse((o) => { if (o.isSkinnedMesh) skinned = o; });
+  if (!skinned) throw new Error('rider model has no skinned mesh');
+  const geo = skinned.geometry, bones = skinned.skeleton.bones;
+  const zoneOf = bones.map((b) => (/Hand|neck|Head|head/.test(b.name) || /^(Left|Right)(Leg|Foot|ToeBase)$/.test(b.name)) ? 2 : /ForeArm/.test(b.name) ? 1 : 0);
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, n = si.count, col = new Float32Array(n * 3);
+  const get = ['getX', 'getY', 'getZ', 'getW'];
+  for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) col[i * 3 + zoneOf[si[get[k]](i)]] += sw[get[k]](i);
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const old = skinned.material;
+  for (const k of ['map', 'metalnessMap', 'roughnessMap', 'normalMap']) if (old[k]) old[k].dispose();
+  old.dispose();
+  scene.updateMatrixWorld(true);
+  const wp = (name) => scene.getObjectByName(name).getWorldPosition(new V3());
+  const facesBack = wp('headfront').z < wp('Head').z;
+  return { scene, facesBack, scale: .44 / wp('LeftUpLeg').distanceTo(wp('LeftLeg')) };
+}
+
+function suitMaterial(suitHex, accentHex) {
+  const m = physical({ vertexColors: true, roughness: .5, metalness: .05, clearcoat: .35, clearcoatRoughness: .35 }, .6);
+  const u = { cSuit: { value: new THREE.Color(suitHex) }, cAccent: { value: new THREE.Color(accentHex) }, cBlack: { value: new THREE.Color('#141518') } };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u);
+    sh.fragmentShader = 'uniform vec3 cSuit, cAccent, cBlack;\n' + sh.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = cSuit * vColor.r + cAccent * vColor.g + cBlack * vColor.b;');
+  };
+  m.customProgramCacheKey = () => 'rider-zones';
+  return m;
+}
+
+export function makeRider(opts) {
+  const rider = makeProceduralRider(opts);
+  if (riderAsset) attachSkinnedRider(rider, opts);
+  return rider;
+}
+
+/**
+ * Puts the licensed skinned rider on top of the procedural pose rig. The rig's joints stay as invisible
+ * "drivers": every frame sync() copies each joint's rotation (relative to its rest pose, arms and legs
+ * hanging straight down) onto the matching bone, so all poses in rider.js work unchanged.
+ */
+function attachSkinnedRider(rider, opts) {
+  const { group, J } = rider;
+  const model = SkeletonUtils.clone(riderAsset.scene);
+  if (riderAsset.facesBack) model.rotation.y = PI;
+  model.scale.multiplyScalar(riderAsset.scale);
+  group.add(model);
+  group.updateMatrixWorld(true);
+  const B = (name) => model.getObjectByName(name);
+  model.position.sub(B('Hips').getWorldPosition(new V3()));
+  model.updateMatrixWorld(true);
+
+  let skinned = null;
+  model.traverse((o) => { if (o.isSkinnedMesh) skinned = o; });
+  skinned.frustumCulled = false; skinned.castShadow = true; skinned.receiveShadow = true;
+  const accentHex = opts.accent || (luminance(opts.jacket) > .4 ? '#15161a' : '#f2efe6');
+  skinned.material = suitMaterial(opts.jacket, accentHex);
+
+  // hide the procedural body; the helmet (and braid) moves onto the model's head
+  for (const [name, g] of Object.entries(J)) if (name !== 'neck') g.children.forEach((c) => { if (c.isMesh) c.visible = false; });
+  const head = B('Head'), headTop = B('head_end').getWorldPosition(new V3()), headPos = head.getWorldPosition(new V3());
+  const boneScale = head.getWorldScale(new V3()).x;
+  const helmetScale = THREE.MathUtils.clamp(headPos.distanceTo(headTop) / .26, .8, 1.35);
+  const helmetRoot = new THREE.Group();
+  head.add(helmetRoot);
+  const centre = headPos.clone().lerp(headTop, .5).addScaledVector(new V3(0, 1, 0), -.15 * helmetScale);
+  helmetRoot.position.copy(head.worldToLocal(centre));
+  helmetRoot.quaternion.copy(head.getWorldQuaternion(new THREE.Quaternion()).invert());
+  helmetRoot.scale.setScalar(helmetScale / boneScale);
+  [...J.neck.children].forEach((c) => helmetRoot.add(c));
+
+  // boots over the model's bare feet: built along +z, upright in the bind pose
+  for (const side of ['Left', 'Right']) {
+    const foot = B(side + 'Foot'), toe = B(side + 'ToeBase');
+    const a = foot.getWorldPosition(new V3()), b = toe.getWorldPosition(new V3());
+    const len = Math.max(.24, a.distanceTo(b) * 2.1);
+    const boot = new THREE.Group(); foot.add(boot);
+    boot.position.copy(foot.worldToLocal(a.clone().lerp(b, .6).add(new V3(0, -.005, 0))));
+    boot.quaternion.copy(foot.getWorldQuaternion(new THREE.Quaternion()).invert());
+    boot.scale.setScalar(1 / boneScale);
+    const M = sharedMats(), yaw = Math.atan2(b.x - a.x, b.z - a.z);
+    new Parts()
+      .add(new THREE.CapsuleGeometry(.058, len - .116, 4, 12), M.leatherBlack, [0, 0, 0], [PI / 2, yaw, 0], [1.2, 1, .95])
+      .add(new THREE.BoxGeometry(.11, .022, len + .02), M.sole, [0, -.045, 0], [0, yaw, 0])
+      .add(new THREE.BoxGeometry(.03, .04, .06), M.slider, [side === 'Left' ? .055 : -.055, 0, len * .35], [0, yaw, 0])
+      .add(new THREE.CylinderGeometry(.06, .055, .16, 14), M.leatherBlack, [0, .08, -len * .3])
+      .build(boot);
+  }
+
+  // weapons ride on the model's hands; bones point along +y, our weapons hang along -y
+  for (const [k, name] of [['L', 'LeftHand'], ['R', 'RightHand']]) {
+    const holder = new THREE.Group(); B(name).add(holder);
+    holder.scale.setScalar(1 / boneScale); holder.rotation.x = PI;
+    J['hand' + k] = holder;
+  }
+
+  // joint -> bone map, with a rest correction that turns the A-pose into our straight-down rest pose
+  const spineBase = B('Hips').children.find((c) => /spine/i.test(c.name));
+  const MAP = [['pelvis', B('Hips')], ['torso', spineBase, 1, B('neck')], ['neck', B('neck'), 1, B('head_end')],
+    ['shL', B('LeftArm'), -1, B('LeftForeArm')], ['elL', B('LeftForeArm'), -1, B('LeftHand')],
+    ['shR', B('RightArm'), -1, B('RightForeArm')], ['elR', B('RightForeArm'), -1, B('RightHand')],
+    ['hipL', B('LeftUpLeg'), -1, B('LeftLeg')], ['kneeL', B('LeftLeg'), -1, B('LeftFoot')],
+    ['hipR', B('RightUpLeg'), -1, B('RightLeg')], ['kneeR', B('RightLeg'), -1, B('RightFoot')]];
+  const links = MAP.map(([joint, bone, dir, end]) => {
+    const bind = bone.getWorldQuaternion(new THREE.Quaternion());
+    const fix = new THREE.Quaternion();
+    if (dir) fix.setFromUnitVectors(end.getWorldPosition(new V3()).sub(bone.getWorldPosition(new V3())).normalize(), new V3(0, dir, 0));
+    return { joint: J[joint], bone, rest: fix.multiply(bind) };
+  });
+  const gq = new THREE.Quaternion(), q = new THREE.Quaternion(), pq = new THREE.Quaternion();
+  rider.sync = () => {
+    group.getWorldQuaternion(gq).invert();
+    for (const l of links) {
+      l.joint.getWorldQuaternion(q).premultiply(gq).multiply(l.rest);
+      l.bone.parent.getWorldQuaternion(pq).premultiply(gq).invert();
+      l.bone.quaternion.copy(pq.multiply(q));
+      l.bone.updateMatrixWorld(true);
+    }
+  };
+  rider.sync();
 }
