@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ridgeline Riot · Slice</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Bebas+Neue&display=swap" rel="stylesheet">
+<style>
+:root{--saffron:#ff7a1a;--ink:#0d0f14;--paper:#f4efe6;--muted:rgba(244,239,230,.66);--line:rgba(244,239,230,.18);--glass:rgba(13,15,20,.55);--good:#7ad37a;--bad:#ff5a4a}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#0d0f14;color:var(--paper);font-family:'Barlow Condensed',system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:10px}
+.kicker{font:600 13px/1 'Barlow Condensed';letter-spacing:.26em;text-transform:uppercase;color:var(--saffron)}
+kbd{display:inline-block;min-width:22px;text-align:center;border:1px solid var(--line);padding:1px 7px;border-radius:4px;background:rgba(255,255,255,.1);font:600 14px 'Barlow Condensed';letter-spacing:.04em;color:var(--paper)}
+#hud{position:fixed;inset:0;pointer-events:none}
+.hud-tl{position:absolute;left:clamp(16px,3vw,40px);top:24px}
+.pos{font:400 80px/.85 'Bebas Neue'}
+.pos small{font-size:34px;color:var(--muted)}
+.hud-tr{position:absolute;right:clamp(16px,3vw,40px);top:24px;text-align:right}
+.timer{font:400 46px/.9 'Bebas Neue';letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-top:6px}
+.prog{position:absolute;left:50%;top:34px;transform:translateX(-50%);width:min(440px,40vw)}
+.prog .track{height:4px;background:rgba(255,255,255,.2);border-radius:2px;position:relative}
+.prog .fill{position:absolute;left:0;top:0;bottom:0;background:var(--saffron);border-radius:2px}
+.prog .gate{position:absolute;top:-5px;width:2px;height:14px;background:var(--paper)}
+.prog .lab{display:flex;justify-content:space-between;margin-top:8px;font:600 11px 'Barlow Condensed';letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+.hud-bl{position:absolute;left:clamp(16px,3vw,40px);bottom:clamp(20px,4vh,40px);width:250px;padding:14px 16px}
+.meter{display:grid;grid-template-columns:62px 1fr;align-items:center;gap:10px;font:600 12px 'Barlow Condensed';letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:6px 0}
+.bar{height:6px;background:rgba(255,255,255,.13);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;transition:width .15s}
+#hp{background:var(--good)} #bal{background:#ffd34d} #bike{background:#6fb7ff}
+.meter.low span{color:var(--bad)} .meter.low #bal{background:var(--bad)}
+.weapon{margin-top:10px;font:600 14px 'Barlow Condensed';letter-spacing:.08em}
+.weapon span{color:var(--muted);text-transform:uppercase;letter-spacing:.14em;font-size:12px;margin-right:6px}
+.hud-br{position:absolute;right:clamp(16px,3vw,40px);bottom:clamp(20px,4vh,40px);text-align:right}
+.speed{font:400 110px/.8 'Bebas Neue';font-variant-numeric:tabular-nums}
+.speed+small{font:600 14px 'Barlow Condensed';letter-spacing:.2em;color:var(--muted);display:block;margin-top:10px}
+.keys{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);font:500 14px 'Barlow Condensed';letter-spacing:.06em;color:var(--muted);white-space:nowrap;text-shadow:0 1px 6px rgba(0,0,0,.6)}
+.keys kbd{font-size:12px;padding:0 5px;min-width:0}
+.count{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);font:400 clamp(120px,20vw,240px)/1 'Bebas Neue';text-shadow:0 6px 40px rgba(0,0,0,.4);opacity:0}
+.count.pop{animation:pop .85s ease-out}
+.count.go{color:var(--saffron)}
+@keyframes pop{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}20%{opacity:1;transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.92)}}
+#prompt{position:absolute;left:50%;bottom:22%;transform:translate(-50%,10px);padding:12px 20px;font:600 20px 'Barlow Condensed';letter-spacing:.06em;opacity:0;transition:opacity .25s,transform .25s}
+#prompt.on{opacity:1;transform:translate(-50%,0)}
+#toasts{position:absolute;left:50%;top:84px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px}
+.toast{padding:8px 16px;font:600 17px 'Barlow Condensed';letter-spacing:.05em;animation:tin .25s ease-out;transition:opacity .4s,transform .4s;white-space:nowrap}
+.toast.good{border-color:rgba(122,211,122,.6)} .toast.bad{border-color:rgba(255,90,74,.7)}
+.toast.out{opacity:0;transform:translateY(-6px)}
+@keyframes tin{from{opacity:0;transform:translateY(8px)}}
+#tags{position:absolute;inset:0;overflow:hidden}
+.tag{position:absolute;left:0;top:0;display:grid;grid-template-columns:auto auto auto;grid-template-areas:"hl name hr" "hl bar hr" "hl wpn hr";column-gap:8px;align-items:center;justify-items:center;opacity:0;transition:opacity .2s;will-change:transform}
+.tag b{grid-area:name;font:600 14px 'Barlow Condensed';letter-spacing:.06em;text-shadow:0 1px 6px rgba(0,0,0,.7);white-space:nowrap}
+.tag i{grid-area:bar;display:block;width:60px;height:4px;background:rgba(255,255,255,.25);border-radius:2px;overflow:hidden;margin-top:3px}
+.tag em{display:block;height:100%;background:#ffd34d}
+.tag small{grid-area:wpn;font:600 11px 'Barlow Condensed';letter-spacing:.14em;text-transform:uppercase;color:var(--muted);text-shadow:0 1px 6px rgba(0,0,0,.7);min-height:13px}
+.tag .hint{font:600 13px 'Barlow Condensed';color:var(--saffron);opacity:0;text-shadow:0 1px 6px rgba(0,0,0,.7)}
+.tag .hint.l{grid-area:hr} .tag .hint.r{grid-area:hl}
+.tag.reach-l .hint.l,.tag.reach-r .hint.r{opacity:1}
+.tag.reach-l b,.tag.reach-r b{color:var(--saffron)}
+.tag.grudge b::after{content:' \2022 grudge';color:var(--bad);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.tag.winding small{color:var(--saffron)}
+.tag.winding small::after{content:' \00b7 hit now to disarm'}
+
+.overlay{position:fixed;inset:0;display:grid;place-items:center;background:rgba(13,15,20,.35);opacity:0;visibility:hidden;transition:opacity .4s,visibility 0s linear .4s;pointer-events:auto;padding:16px}
+.overlay.on{opacity:1;visibility:visible;transition:opacity .4s}
+.card{width:min(560px,100%);padding:28px 30px}
+.card h1,.card h2{font:400 clamp(44px,6vw,64px)/.92 'Bebas Neue';margin:10px 0 8px}
+.card p{color:var(--muted);font-size:18px;line-height:1.35}
+.ctrls{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;margin:20px 0 6px}
+.ctrls div{display:flex;justify-content:space-between;gap:10px;font-size:17px;padding:6px 0;border-bottom:1px solid var(--line)}
+.ctrls span{color:var(--muted)}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
+.btn{all:unset;cursor:pointer;padding:11px 18px;border-radius:999px;font:600 14px 'Barlow Condensed';letter-spacing:.18em;text-transform:uppercase;border:1px solid var(--line)}
+.btn.primary{background:var(--saffron);border-color:var(--saffron);color:#1a0d02}
+.btn:hover{filter:brightness(1.12)}
+.btn:focus-visible{outline:2px solid var(--paper);outline-offset:2px}
+.toggle{all:unset;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid var(--line);font-size:17px;width:100%}
+.toggle b{font-weight:600;color:var(--muted)}
+.toggle.on b{color:var(--saffron)}
+.toggle span{color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse;margin-top:16px;font-size:17px}
+td{padding:8px 6px;border-bottom:1px solid var(--line)}
+td:first-child{font:400 26px 'Bebas Neue';width:36px;color:var(--muted)}
+td small{display:block;color:var(--muted);font-size:13px;letter-spacing:.06em}
+td:nth-child(3),td:nth-child(4){text-align:right;font-variant-numeric:tabular-nums}
+tr.me td{color:var(--saffron)} tr.me td:first-child{color:var(--saffron)}
+#loading{position:fixed;inset:0;background:#0d0f14;display:grid;place-items:center;z-index:10;transition:opacity .9s}
+#loading.done{opacity:0;pointer-events:none}
+#loading p{margin-top:12px;font-size:20px;color:var(--muted)}
+.lbar{margin-top:16px;width:240px;height:3px;background:rgba(255,255,255,.12);border-radius:2px;overflow:hidden}
+.lbar i{display:block;height:100%;width:0;background:var(--saffron);transition:width .3s}
+@media (max-width:760px){.keys{display:none}.ctrls{grid-template-columns:1fr}.prog{top:96px;width:70vw}.speed{font-size:76px}.hud-bl{width:200px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="hud">
+  <div id="tags"></div>
+  <div class="hud-tl"><div class="kicker">Position</div><div class="pos" id="pos">7<small>/7</small></div></div>
+  <div class="prog"><div class="track"><div class="fill" id="pfill"></div><div class="gate" id="pgate"></div></div><div class="lab"><span>Start</span><span>Gate City</span><span>Finish</span></div></div>
+  <div class="hud-tr"><div class="kicker">Stretch 01 · Cloudsea Meadows</div><div class="timer" id="timer">0:00.00</div></div>
+  <div id="toasts"></div>
+  <div class="hud-bl glass">
+    <div class="meter"><span>Rider</span><div class="bar"><i id="hp" style="width:100%"></i></div></div>
+    <div class="meter"><span>Balance</span><div class="bar"><i id="bal" style="width:100%"></i></div></div>
+    <div class="meter"><span>Bike</span><div class="bar"><i id="bike" style="width:100%"></i></div></div>
+    <div class="weapon"><span>Weapon</span><b id="weapon">Fists</b></div>
+  </div>
+  <div class="hud-br"><div class="speed" id="speed">0</div><small>km/h</small></div>
+  <div class="count" id="count"></div>
+  <div id="prompt" class="glass"></div>
+  <div class="keys"><kbd>W</kbd> ride · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>J</kbd>/<kbd>L</kbd> punch left/right · <kbd>Shift</kbd> kick · <kbd>K</kbd> block · <kbd>P</kbd> pause</div>
+</div>
+
+<section class="overlay" id="start">
+  <div class="card glass">
+    <div class="kicker">Vertical slice · Stretch 01</div>
+    <h1>Cloudsea Meadows</h1>
+    <p>3 km over the meadows and through the Gate City. Six rivals, four slow tractors and a lot of stone walls. Finish 4th or better to qualify.</p>
+    <div class="ctrls">
+      <div><span>Ride / brake</span><b><kbd>W</kbd> <kbd>S</kbd></b></div>
+      <div><span>Steer</span><b><kbd>A</kbd> <kbd>D</kbd></b></div>
+      <div><span>Punch left / right</span><b><kbd>J</kbd> <kbd>L</kbd></b></div>
+      <div><span>Kick (pushes them sideways)</span><b><kbd>Shift</kbd>+<kbd>J</kbd>/<kbd>L</kbd></b></div>
+      <div><span>Punch nearest</span><b><kbd>Space</kbd></b></div>
+      <div><span>Block</span><b><kbd>K</kbd></b></div>
+      <div><span>Run back after a crash</span><b><kbd>W</kbd></b></div>
+      <div><span>Pause</span><b><kbd>P</kbd></b></div>
+    </div>
+    <p style="font-size:16px">Hit a rider while they wind up a weapon to steal it. Kick riders into walls and tractors. Gamepad works too.</p>
+    <div class="btns"><button class="btn primary" id="startBtn">Race · Enter</button></div>
+  </div>
+</section>
+
+<section class="overlay" id="pause">
+  <div class="card glass">
+    <div class="kicker">Paused</div>
+    <h2>Catch your breath</h2>
+    <button class="toggle" data-setting="autoRemount"><span>Auto-remount after a crash <kbd>T</kbd></span><b>Off</b></button>
+    <button class="toggle" data-setting="reduceMotion"><span>Reduce motion (caps fisheye, no slow-mo) <kbd>M</kbd></span><b>Off</b></button>
+    <div class="btns"><button class="btn primary" id="resume">Resume · P</button><button class="btn" data-restart>Restart race</button><a class="btn" href="../intro/">Back to intro</a></div>
+  </div>
+</section>
+
+<section class="overlay" id="results">
+  <div class="card glass">
+    <div class="kicker">Results · Cloudsea Meadows</div>
+    <h2 id="resTitle">Qualified</h2>
+    <p id="resSub"></p>
+    <table><tbody id="resRows"></tbody></table>
+    <div class="btns"><button class="btn primary" data-restart>Race again · Enter</button><a class="btn" href="../intro/">Back to intro</a></div>
+  </div>
+</section>
+
+<section class="overlay" id="wrecked">
+  <div class="card glass">
+    <div class="kicker">Out of the race</div>
+    <h2>Bike wrecked</h2>
+    <p>Your Kestrel took one hit too many. In the full game this costs you a repair bill. Fewer walls, fewer tractors next time.</p>
+    <div class="btns"><button class="btn primary" data-restart>Race again · Enter</button><a class="btn" href="../intro/">Back to intro</a></div>
+  </div>
+</section>
+
+<div id="loading"><div><div class="kicker">Ridgeline Riot</div><p id="loadMsg">Loading…</p><div class="lbar"><i id="lfill"></i></div></div></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
