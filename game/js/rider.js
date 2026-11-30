@@ -1,9 +1,10 @@
-// Bikes, a jointed rider rig with named poses, weapons and tractors. All placeholder geometry, PBR materials.
+// Rider poses, weapons and tractors. The bike and rider models are built in bike.js.
 import * as THREE from 'three';
+import { setBikeEnv } from './bike.js';
 
 const V3 = THREE.Vector3;
 let envTex = null;
-export function setEnvMap(t) { envTex = t; }
+export function setEnvMap(t) { envTex = t; setBikeEnv(t); }
 const std = (color, rough = .85, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
 const env = (m, i) => { if (envTex) { m.envMap = envTex; m.envMapIntensity = i; } return m; };
 function mesh(parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
@@ -16,65 +17,9 @@ function bone(parent, len, r, mat) {
   m.position.y = -len / 2; m.castShadow = true; parent.add(m); return m;
 }
 
-/* ---------------- bike ---------------- */
-export function makeBike({ paint }) {
-  const root = new THREE.Group(), lean = new THREE.Group(); root.add(lean);
-  root.rotation.order = 'YXZ';
-  const pm = env(std(paint, .28, .55), .9), dark = env(std('#17181c', .55, .4), .5), chrome = env(std('#c9ccd2', .22, 1), 1), rubber = std('#0d0d0f', .95);
-  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => mesh(lean, geo, mat, x, y, z, rx, ry, rz);
-  const wheels = [];
-  const tg = new THREE.TorusGeometry(.31, .1, 12, 32), rg = new THREE.CylinderGeometry(.24, .24, .07, 20);
-  for (const z of [.74, -.72]) {
-    const w = new THREE.Group(); mesh(w, tg, rubber, 0, 0, 0, 0, Math.PI / 2); mesh(w, rg, chrome, 0, 0, 0, 0, 0, Math.PI / 2);
-    w.position.set(0, .41, z); lean.add(w); wheels.push(w);
-  }
-  add(new THREE.BoxGeometry(.3, .34, .55), dark, 0, .58, 0);
-  add(new THREE.BoxGeometry(.36, .24, .62), pm, 0, .88, .16, -.12);
-  add(new THREE.BoxGeometry(.3, .09, .5), dark, 0, .93, -.3);
-  add(new THREE.BoxGeometry(.28, .18, .46), pm, 0, .98, -.6, .28);
-  add(new THREE.BoxGeometry(.42, .42, .32), pm, 0, .96, .62, -.55);
-  add(new THREE.BoxGeometry(.3, .2, .03), std('#20262e', .1, .2, { transparent: true, opacity: .7 }), 0, 1.2, .66, -.75);
-  for (const x of [-.1, .1]) { add(new THREE.CylinderGeometry(.03, .03, .72, 8), chrome, x, .72, .6, -.42); add(new THREE.BoxGeometry(.05, .06, .72), dark, x * 1.3, .46, -.36); }
-  add(new THREE.CylinderGeometry(.065, .075, .55, 12), chrome, .2, .5, -.48, Math.PI / 2);
-  add(new THREE.CylinderGeometry(.025, .025, .74, 8), dark, 0, 1.08, .46, 0, 0, Math.PI / 2);
-  add(new THREE.BoxGeometry(.18, .06, .03), std('#ff2a1a', .4, 0, { emissive: '#ff2a1a', emissiveIntensity: 3 }), 0, 1.02, -.83);
-  add(new THREE.SphereGeometry(.07, 10, 8), std('#fff6e0', .2, 0, { emissive: '#fff2d6', emissiveIntensity: 2 }), 0, .98, .79);
-  const seat = new THREE.Object3D(); seat.position.set(0, 1.0, -.22); lean.add(seat);
-  return { root, lean, wheels, seat };
-}
-
-/* ---------------- rider rig ---------------- */
+/* ---------------- bike & rider models live in bike.js ---------------- */
+export { makeBike, makeRider } from './bike.js';
 export const JOINTS = ['pelvis', 'torso', 'neck', 'shL', 'elL', 'shR', 'elR', 'hipL', 'kneeL', 'hipR', 'kneeR'];
-// L = rider's left = +x (the rider faces +z)
-export function makeRider({ jacket, helmet, hair = false }) {
-  const jm = env(std(jacket, .7, .05), .3), pm = std('#1c1e25', .85), sm = std('#c08a6a', .7), bm = std('#111216', .6), hm = std('#2a1c16', .6);
-  const group = new THREE.Group();
-  const J = {};
-  const pelvis = new THREE.Group(); group.add(pelvis); J.pelvis = pelvis;
-  mesh(pelvis, new THREE.BoxGeometry(.32, .16, .22), pm);
-  const torso = new THREE.Group(); pelvis.add(torso); J.torso = torso;
-  const tm = mesh(torso, new THREE.CapsuleGeometry(.18, .2, 4, 10), jm, 0, .28, 0); tm.scale.set(1.15, 1, .82);
-  const neck = new THREE.Group(); neck.position.y = .5; torso.add(neck); J.neck = neck;
-  let hairPivot = null;
-  if (hair) {
-    mesh(neck, new THREE.SphereGeometry(.12, 16, 12), sm, 0, .13, 0);
-    mesh(neck, new THREE.SphereGeometry(.132, 16, 12, 0, Math.PI * 2, 0, Math.PI * .62), hm, 0, .14, -.02, -.55);
-    hairPivot = new THREE.Group(); hairPivot.position.set(0, .14, -.1); neck.add(hairPivot);
-    const braid = new THREE.Group(); braid.rotation.x = 1.0; hairPivot.add(braid); bone(braid, .55, .055, hm);
-  } else {
-    mesh(neck, new THREE.SphereGeometry(.155, 18, 14), env(std(helmet, .25, .3), .9), 0, .14, .01);
-    mesh(neck, new THREE.SphereGeometry(.16, 18, 10, Math.PI / 2 - .85, 1.7, 1.2, .62), env(std('#101218', .08, .6), 1.4), 0, .14, .01);
-  }
-  for (const [k, sx] of [['L', 1], ['R', -1]]) {
-    const sh = new THREE.Group(); sh.position.set(.22 * sx, .44, 0); torso.add(sh); J['sh' + k] = sh; bone(sh, .3, .068, jm);
-    const el = new THREE.Group(); el.position.y = -.3; sh.add(el); J['el' + k] = el; bone(el, .28, .058, jm);
-    const hand = new THREE.Group(); hand.position.y = -.3; el.add(hand); J['hand' + k] = hand; mesh(hand, new THREE.SphereGeometry(.06, 8, 6), bm);
-    const hip = new THREE.Group(); hip.position.set(.12 * sx, -.04, 0); pelvis.add(hip); J['hip' + k] = hip; bone(hip, .44, .085, pm);
-    const kn = new THREE.Group(); kn.position.y = -.44; hip.add(kn); J['knee' + k] = kn; bone(kn, .44, .07, pm);
-    mesh(kn, new THREE.BoxGeometry(.11, .09, .24), bm, 0, -.46, .06);
-  }
-  return { group, J, hair: hairPivot, weapon: null };
-}
 
 // Poses are written for the LEFT side; mirror() flips them for the right.
 export const POSE = {

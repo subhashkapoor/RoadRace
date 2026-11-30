@@ -232,6 +232,10 @@ function chaseShot(r) {
 function updateCamera(real) {
   let rate = 9, w = 0, blurT = 0;
   const p = player;
+  if (window.rr && window.rr.cam) { // debug override: rr.cam = { pos:[x,y,z], tgt:[x,y,z], fov }
+    const c = window.rr.cam; camera.position.set(...c.pos); camera.lookAt(...c.tgt); camera.fov = c.fov || 40; camera.updateProjectionMatrix();
+    lens.uniforms.curve.value = 0; lens.uniforms.blur.value = 0; return;
+  }
   if (takedownVictim && slowmo > 0) {
     const v = takedownVictim, g = v.rider.group.position;
     frameAt(v.s, F);

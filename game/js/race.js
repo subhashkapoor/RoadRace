@@ -33,14 +33,14 @@ export class Race {
     this.racers = []; this.tractors = [];
     this.settings = { autoRemount: false };
     RIVALS.forEach((r) => this.racers.push(this._makeRacer(r, false)));
-    this.player = this._makeRacer({ name: 'You', nick: 'Kestrel 650', weapon: null, aggr: 0, skill: 1, paint: '#d63a2f', jacket: '#b3262a', hair: true, vmax: 64, lane: 0 }, true);
+    this.player = this._makeRacer({ name: 'You', nick: 'Kestrel 650', weapon: null, aggr: 0, skill: 1, paint: '#d63a2f', jacket: '#b3262a', accent: '#f2efe6', helmet: '#141518', number: '07', hair: true, vmax: 64, lane: 0 }, true);
     this.racers.push(this.player);
     for (let i = 0; i < 4; i++) { const m = makeTractor(['#b8322a', '#2f7a3a', '#2f5fa8', '#c98a1a'][i]); scene.add(m); this.tractors.push({ mesh: m, s: 0, d: 0, v: 8 }); }
     this.reset();
   }
 
   _makeRacer(o, isPlayer) {
-    const bike = makeBike({ paint: o.paint }), rider = makeRider({ jacket: o.jacket, helmet: o.helmet, hair: o.hair });
+    const bike = makeBike({ paint: o.paint, number: o.number }), rider = makeRider({ jacket: o.jacket, helmet: o.helmet, hair: o.hair, accent: o.accent || o.paint });
     bike.seat.add(rider.group); this.scene.add(bike.root);
     return { ...o, isPlayer, bike, rider, startWeapon: o.weapon, acc: isPlayer ? 15 : 10 + o.skill * 4, phase: Math.random() * 6 };
   }

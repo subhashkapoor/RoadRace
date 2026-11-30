@@ -120,7 +120,8 @@ function canvasTex(w, h, draw, srgb = true) {
   return t;
 }
 const std = (color, rough = .85, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
-export let softTex, puffTex, roadTex, stoneTex, checkerTex;
+export let softTex, puffTex, stoneTex, checkerTex;
+let roadMaps;
 function makeTextures() {
   softTex = canvasTex(64, 64, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.4, 'rgba(255,255,255,.55)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
   puffTex = canvasTex(256, 256, (g, w) => {
@@ -130,13 +131,7 @@ function makeTextures() {
       g.fillStyle = gr; g.fillRect(0, 0, w, w);
     }
   });
-  roadTex = canvasTex(256, 512, (g, w, h) => {
-    g.fillStyle = '#4c4540'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 9000; i++) { const v = 40 + rand() * 60 | 0; g.fillStyle = `rgba(${v + 10},${v},${v - 8},${.25 + rand() * .4})`; g.fillRect(rand() * w, rand() * h, 1 + rand() * 3, 1 + rand() * 3); }
-    const band = (x0, x1) => { const gr = g.createLinearGradient(x0, 0, x1, 0); gr.addColorStop(0, 'rgba(120,105,90,0)'); gr.addColorStop(.5, 'rgba(120,105,90,.35)'); gr.addColorStop(1, 'rgba(120,105,90,0)'); g.fillStyle = gr; g.fillRect(x0, 0, x1 - x0, h); };
-    band(w * .22, w * .42); band(w * .58, w * .78);
-    for (let i = 0; i < 260; i++) { const x = rand() < .5 ? rand() * w * .12 : w - rand() * w * .12; g.fillStyle = `rgba(30,27,25,${.5 + rand() * .4})`; g.beginPath(); g.arc(x, rand() * h, 1 + rand() * 4, 0, 7); g.fill(); }
-  });
+  roadMaps = makeRoadMaps();
   stoneTex = canvasTex(256, 512, (g, w, h) => {
     g.fillStyle = '#9b97a3'; g.fillRect(0, 0, w, h);
     for (let y = 0, r = 0; y < h; y += 16, r++) for (let x = (r % 2) * 20 - 20; x < w; x += 40) { const v = 130 + rand() * 40 | 0; g.fillStyle = `rgb(${v},${v - 4},${v + 6})`; g.fillRect(x + 1, y + 1, 38, 14); }
@@ -149,6 +144,85 @@ function makeTextures() {
     g.fillStyle = '#1a0d02'; g.font = 'bold 44px "Bebas Neue", Impact, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('FINISH', w / 2, h / 2 + 2);
   });
 }
+
+
+/* ---------------- road surface: packed dirt with ruts, pebbles and cracks ---------------- */
+// One texture spans the full road width (u: left shoulder -> right shoulder, 12 m) and 24 m along (v).
+const ROAD_W = 512, ROAD_H = 1024;
+function makeRoadMaps() {
+  const W = ROAD_W, H = ROAD_H, r = mulberry32(77);
+  const hgt = new Float32Array(W * H), rough = new Float32Array(W * H), col = new Float32Array(W * H * 3);
+  const tn = (x, y, f, o) => { const t = y / H; return fbm(x * f, y * f, o) * (1 - t) + fbm(x * f, (y - H) * f, o) * t; }; // tiles along v
+  const edgeU = SH / (2 * (HW + SH));
+  const ruts = [-2.7, -1.0, 1.0, 2.7].map((d) => .5 - d / (2 * (HW + SH)));
+  const dirt = [.40, .35, .30], packed = [.30, .27, .25], gravel = [.50, .47, .43], verge = [.33, .31, .22], moss = [.26, .30, .16];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, u = x / W;
+    const n1 = tn(x, y, .008, 3), n2 = tn(x, y, .045, 2), grain = tn(x, y, .4, 2);
+    const edge = Math.min(u, 1 - u) + (n2 - .5) * .025;
+    const road = smooth(edgeU - .015, edgeU + .02, edge);
+    let rut = 0;
+    for (const ru of ruts) { const c = ru + Math.sin(y / H * PI2 * 2 + ru * 9) * .006; rut = Math.max(rut, Math.exp(-(((u - c) / .022) ** 2))); }
+    rut *= road;
+    const stain = smooth(.6, .72, n1) * road;
+    let c0 = mixc(dirt, packed, n1 * .8), c1 = mixc(c0, packed, rut * .7);
+    c1 = mixc(c1, [.2, .19, .19], stain * .5);
+    c1 = mixc(c1, gravel, smooth(.62, .8, n2) * (1 - rut) * road * .5);
+    const shoulder = mixc(verge, moss, smooth(.4, .7, n1));
+    c1 = mixc(shoulder, c1, road);
+    const g = .86 + grain * .28;
+    col[i * 3] = c1[0] * g; col[i * 3 + 1] = c1[1] * g; col[i * 3 + 2] = c1[2] * g;
+    hgt[i] = -rut * .9 + (grain - .5) * .5 + (n2 - .5) * .5 + (1 - road) * (grain - .5) * .8 - stain * .15;
+    rough[i] = .97 - rut * .07 - stain * .1;
+    rough[i] = rough[i] * road + .96 * (1 - road);
+  }
+  // pebbles, fewer in the ruts
+  for (let k = 0; k < 11000; k++) {
+    const cx = (.08 + r() * .84) * W, cy = r() * H, rr = .8 + r() ** 2 * 2.6, u = cx / W;
+    let inRut = false; for (const ru of ruts) if (Math.abs(u - ru) < .025) inRut = true;
+    if (inRut && r() < .85) continue;
+    const shade = .7 + r() * .7;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const d = Math.hypot(dx, dy) / rr; if (d > 1) continue;
+      const px = Math.round(cx + dx), py = ((Math.round(cy + dy) % H) + H) % H; if (px < 0 || px >= W) continue;
+      const i = py * W + px, f = 1 - d * d;
+      hgt[i] += f * 1.3; rough[i] = Math.min(rough[i], .88);
+      for (let ch = 0; ch < 3; ch++) col[i * 3 + ch] = col[i * 3 + ch] * (1 - f * .6) + .42 * shade * f * .6;
+    }
+  }
+  // hairline cracks
+  for (let k = 0; k < 60; k++) {
+    let x = (.2 + r() * .6) * W, y = r() * H, a = r() * PI2;
+    for (let st = 0; st < 40 + r() * 80; st++) {
+      a += (r() - .5) * .7; x += Math.cos(a); y += Math.sin(a) * 1.5;
+      const px = Math.round(x), py = ((Math.round(y) % H) + H) % H; if (px < 0 || px >= W) break;
+      const i = py * W + px; hgt[i] -= 1.1; col[i * 3] *= .55; col[i * 3 + 1] *= .55; col[i * 3 + 2] *= .55;
+    }
+  }
+  const mk = (fill, srgb) => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'), img = g.createImageData(W, H);
+    fill(img.data); g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping; t.anisotropy = anisotropy;
+    return t;
+  };
+  const map = mk((d) => { for (let i = 0; i < W * H; i++) { d[i * 4] = clamp(col[i * 3], 0, 1) * 255; d[i * 4 + 1] = clamp(col[i * 3 + 1], 0, 1) * 255; d[i * 4 + 2] = clamp(col[i * 3 + 2], 0, 1) * 255; d[i * 4 + 3] = 255; } }, true);
+  const normalMap = mk((d) => {
+    const S = 2.2;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, xl = Math.max(0, x - 1), xr = Math.min(W - 1, x + 1), yu = (y + H - 1) % H, yd = (y + 1) % H;
+      const dx = (hgt[y * W + xr] - hgt[y * W + xl]) * S, dy = (hgt[yd * W + x] - hgt[yu * W + x]) * S;
+      const l = Math.hypot(dx, dy, 1);
+      d[i * 4] = (-dx / l * .5 + .5) * 255; d[i * 4 + 1] = (-dy / l * .5 + .5) * 255; d[i * 4 + 2] = (1 / l * .5 + .5) * 255; d[i * 4 + 3] = 255;
+    }
+  }, false);
+  const roughnessMap = mk((d) => { for (let i = 0; i < W * H; i++) { const v = clamp(rough[i], 0, 1) * 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; } }, false);
+  return { map, normalMap, roughnessMap };
+}
+const PI2 = Math.PI * 2;
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 /* ---------------- lighting & mood ---------------- */
 export const mood = {
@@ -213,24 +287,29 @@ function buildTerrain() {
 }
 
 function buildRoad() {
+  // cross-section: shoulder, edge, outer rut, crown, outer rut, edge, shoulder (a slight crown so light catches it)
+  const offs = [HW + SH, HW, 2.2, 0, -2.2, -HW, -(HW + SH)], lift = [-.22, 0, .035, .06, .035, 0, -.22];
+  const K = offs.length, span = 2 * (HW + SH);
   const pos = [], uv = [], col = [], idx = [];
-  const offs = [HW + SH, HW, -HW, -(HW + SH)], drops = [-.22, 0, 0, -.22], us = [-.25, 0, 1, 1.25];
   for (let i = 0; i < N; i++) {
     const p = RP[i], n = RN[i], s = i / (N - 1) * world.L;
-    for (let j = 0; j < 4; j++) {
-      pos.push(p.x + n.x * offs[j], p.y + .03 + drops[j], p.z + n.z * offs[j]);
-      uv.push(us[j], s / 10);
-      const shoulder = j === 0 || j === 3;
-      col.push(...(shoulder ? [.82, .72, .62] : [1, 1, 1]));
+    for (let j = 0; j < K; j++) {
+      pos.push(p.x + n.x * offs[j], p.y + .03 + lift[j], p.z + n.z * offs[j]);
+      uv.push((HW + SH - offs[j]) / span, s / 24);
+      const outer = j === 0 || j === K - 1;
+      col.push(...(outer ? [.85, .85, .8] : [1, 1, 1]));
     }
-    if (i < N - 1) for (let j = 0; j < 3; j++) { const a = i * 4 + j, b = a + 1, c = a + 4, d = c + 1; idx.push(a, b, c, b, d, c); }
+    if (i < N - 1) for (let j = 0; j < K - 1; j++) { const a = i * K + j, b = a + 1, c = a + K, d = c + 1; idx.push(a, b, c, b, d, c); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, std('#ffffff', .95, 0, { map: roadTex, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+    map: roadMaps.map, normalMap: roadMaps.normalMap, normalScale: new THREE.Vector2(.75, .75), roughnessMap: roadMaps.roughnessMap,
+    roughness: 1, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }));
   m.receiveShadow = true; scene.add(m);
 
   const COUNT = 3200;
