@@ -141,7 +141,11 @@ function limbGeo(len, r0, r1, seg = 14) {
 
 /* ---------------- bike ---------------- */
 let bikeCount = 0;
-export function makeBike({ paint, number }) {
+export function makeBike(opts) {
+  if (bikeAsset && (bikeAsset.forAll || opts.isPlayer)) return makeModelBike(opts);
+  return makeProceduralBike(opts);
+}
+function makeProceduralBike({ paint, number }) {
   const M = sharedMats();
   const num = number || String(10 + (bikeCount++ * 7) % 90);
   const paintMat = physical({ color: paint, metalness: .35, roughness: .3, clearcoat: 1, clearcoatRoughness: .06 }, 1.1);
@@ -319,11 +323,15 @@ function makeProceduralRider({ jacket, helmet, accent, hair = false }) {
 
 /* ---------------- licensed models (see ASSETS.md) ---------------- */
 // assets/models.json lists which glTF files to use; a missing entry falls back to the procedural model.
-let riderAsset = null;
+let riderAsset = null, bikeAsset = null;
 export async function loadModels(base) {
   let manifest;
   try { manifest = await (await fetch(base + 'models.json')).json(); } catch { return; }
   const loader = new GLTFLoader();
+  if (manifest.bike) {
+    try { bikeAsset = prepareBike(await loader.loadAsync(base + manifest.bike), manifest.bikeOptions || {}); }
+    catch (e) { console.warn('Bike model failed to load; using the procedural bike.', e); }
+  }
   if (manifest.rider) {
     try { riderAsset = prepareRider(await loader.loadAsync(base + manifest.rider)); }
     catch (e) { console.warn('Rider model failed to load; using the procedural rider.', e); }
@@ -452,4 +460,77 @@ function attachSkinnedRider(rider, opts) {
     }
   };
   rider.sync();
+}
+
+/* ---------------- licensed bike ---------------- */
+// bikeOptions in models.json can override anything guessed here:
+// { "flip": true, "length": 2.1, "seatY": .95, "seatZ": -.2, "forAll": false, "hide": ["regex"], "paint": ["regex"], "wheels": ["regex"] }
+const WHEEL_RE = /wheel|tyre|tire|rim|spoke|disc|disk|brake|rotor|rueda|reifen|felge/i;
+const LOGO_RE = /logo|decal|badge|emblem|sticker|ducati|brand|label|text/i;
+function prepareBike(gltf, o) {
+  const scene = gltf.scene;
+  scene.updateMatrixWorld(true);
+  let box = new THREE.Box3().setFromObject(scene), size = box.getSize(new V3());
+  const holder = new THREE.Group(); holder.add(scene);
+  if (size.x > size.z) holder.rotation.y = PI / 2;        // long axis along z
+  if (o.flip) holder.rotation.y += PI;                    // face +z
+  holder.updateMatrixWorld(true);
+  box = new THREE.Box3().setFromObject(holder); size = box.getSize(new V3());
+  const scale = (o.length || 2.1) / size.z;
+  holder.scale.setScalar(scale); holder.updateMatrixWorld(true);
+  box = new THREE.Box3().setFromObject(holder);
+  const c = box.getCenter(new V3());
+  holder.position.set(-c.x, -box.min.y, -c.z);
+  holder.updateMatrixWorld(true);
+  const re = (list, fallback) => list ? new RegExp(list.join('|'), 'i') : fallback;
+  const hideRe = re(o.hide, LOGO_RE), wheelRe = re(o.wheels, WHEEL_RE), paintRe = o.paint ? re(o.paint) : null;
+  let triangles = 0;
+  holder.traverse((m) => { if (m.isMesh) triangles += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; });
+  return { holder, hideRe, wheelRe, paintRe, forAll: !!o.forAll, seatY: o.seatY ?? .95, seatZ: o.seatZ ?? -.2, triangles };
+}
+const isPaintColour = (col) => col && col.r > .35 && col.r > col.g * 2.2 && col.r > col.b * 2.2;   // the stock red bodywork
+function makeModelBike({ paint }) {
+  const A = bikeAsset;
+  const root = new THREE.Group(), lean = new THREE.Group(); root.add(lean);
+  root.rotation.order = 'YXZ';
+  const model = A.holder.clone(true);
+  lean.add(model);
+  model.updateMatrixWorld(true);
+  const paintCol = new THREE.Color(paint), recoloured = new Map();
+  const wheelMeshes = { front: [], rear: [] };
+  model.traverse((m) => {
+    if (!m.isMesh) return;
+    m.castShadow = true; m.receiveShadow = true;
+    const name = `${m.name} ${(m.material && m.material.name) || ''}`;
+    if (A.hideRe.test(name)) { m.visible = false; return; }
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const next = mats.map((mat) => {
+      if (!mat) return mat;
+      const isPaint = A.paintRe ? A.paintRe.test(mat.name) : isPaintColour(mat.color);
+      if (!isPaint) { if (envTex && !mat.envMap) { mat.envMap = envTex; mat.envMapIntensity = .8; } return mat; }
+      if (!recoloured.has(mat)) {
+        const pm = physical({ color: paintCol, metalness: .35, roughness: .3, clearcoat: 1, clearcoatRoughness: .06, map: null, normalMap: mat.normalMap || null }, 1.1);
+        recoloured.set(mat, pm);
+      }
+      return recoloured.get(mat);
+    });
+    m.material = Array.isArray(m.material) ? next : next[0];
+    if (A.wheelRe.test(name)) {
+      const ctr = new THREE.Box3().setFromObject(m).getCenter(new V3());
+      lean.worldToLocal(ctr);
+      (ctr.z > 0 ? wheelMeshes.front : wheelMeshes.rear).push(m);
+    }
+  });
+  // wheels spin about their own centre: re-parent their meshes into pivots
+  const wheels = [];
+  for (const list of [wheelMeshes.front, wheelMeshes.rear]) {
+    if (!list.length) continue;
+    const box = new THREE.Box3(); list.forEach((m) => box.expandByObject(m));
+    const pivot = new THREE.Group(); pivot.position.copy(lean.worldToLocal(box.getCenter(new V3())));
+    lean.add(pivot); pivot.updateMatrixWorld(true);
+    list.forEach((m) => pivot.attach(m));
+    wheels.push(pivot);
+  }
+  const seat = new THREE.Object3D(); seat.position.set(0, A.seatY, A.seatZ); lean.add(seat);
+  return { root, lean, wheels, seat };
 }

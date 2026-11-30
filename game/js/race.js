@@ -40,7 +40,7 @@ export class Race {
   }
 
   _makeRacer(o, isPlayer) {
-    const bike = makeBike({ paint: o.paint, number: o.number }), rider = makeRider({ jacket: o.jacket, helmet: o.helmet, hair: o.hair, accent: o.accent || o.paint });
+    const bike = makeBike({ paint: o.paint, number: o.number, isPlayer }), rider = makeRider({ jacket: o.jacket, helmet: o.helmet, hair: o.hair, accent: o.accent || o.paint });
     bike.seat.add(rider.group); this.scene.add(bike.root);
     return { ...o, isPlayer, bike, rider, startWeapon: o.weapon, acc: isPlayer ? 15 : 10 + o.skill * 4, phase: Math.random() * 6 };
   }
