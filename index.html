@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ridgeline Riot</title>
+<meta name="description" content="A browser combat-motorbike racer. Race the mountain pass and fight for every metre.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600&family=Bebas+Neue&display=swap" rel="stylesheet">
+<style>
+:root{--saffron:#ff7a1a;--paper:#f4efe6;--muted:rgba(244,239,230,.66);--line:rgba(244,239,230,.18)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{min-height:100vh;background:radial-gradient(120% 80% at 70% 0%,#3a3340 0%,#16151b 55%,#0d0f14 100%);color:var(--paper);font-family:'Barlow Condensed',system-ui,sans-serif;display:grid;place-items:center;padding:32px 16px}
+main{width:min(640px,100%)}
+.kicker{font:600 13px/1 'Barlow Condensed';letter-spacing:.28em;text-transform:uppercase;color:var(--saffron)}
+h1{font:400 clamp(72px,16vw,140px)/.82 'Bebas Neue';margin:14px 0 16px}
+h1 span{display:block;color:var(--saffron);transform:skewX(-10deg);transform-origin:left bottom;margin-left:.1em}
+p{font-size:20px;line-height:1.35;color:var(--muted)}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:28px 0}
+a.card{display:block;padding:20px;border:1px solid var(--line);border-radius:10px;background:rgba(13,15,20,.5);color:inherit;text-decoration:none;transition:border-color .2s,transform .2s}
+a.card:hover,a.card:focus-visible{border-color:var(--saffron);transform:translateY(-2px);outline:none}
+a.card.primary{background:rgba(255,122,26,.14);border-color:rgba(255,122,26,.6)}
+.card b{display:block;font:400 34px/1 'Bebas Neue';margin:8px 0 6px}
+.card small{font-size:16px;color:var(--muted)}
+.keys{font-size:16px;color:var(--muted);line-height:1.6}
+kbd{border:1px solid var(--line);padding:0 6px;border-radius:4px;background:rgba(255,255,255,.08);font:600 13px 'Barlow Condensed';color:var(--paper)}
+footer{margin-top:28px;font-size:14px;color:var(--muted);line-height:1.5}
+footer a{color:inherit}
+@media (max-width:560px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">Prototype · plays in your browser</div>
+  <h1>Ridgeline<span>Riot</span></h1>
+  <p>A combat motorbike racer. Race six rivals over a mountain pass and punch, kick and steal weapons at 200 km/h. Kick them into walls and tractors.</p>
+  <div class="cards">
+    <a class="card primary" href="game/"><span class="kicker">Play</span><b>Cloudsea Meadows</b><small>The playable race against six rivals</small></a>
+    <a class="card" href="intro/"><span class="kicker">Watch</span><b>Intro storyboard</b><small>Title, menu, the pass, rivals and race start</small></a>
+  </div>
+  <p class="keys"><kbd>W</kbd> ride · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>J</kbd>/<kbd>L</kbd> punch left / right · <kbd>Shift</kbd> kick · <kbd>K</kbd> block · <kbd>P</kbd> pause. Gamepad works too. Best on a desktop browser with a decent GPU. The first load downloads about 12 MB.</p>
+  <footer>Rider model: “Man Base Mesh” by Grab3D, CC0. Built with three.js. <a href="https://github.com/subhashkapoor/RoadRace">Source on GitHub</a>.</footer>
+</main>
+</body>
+</html>
