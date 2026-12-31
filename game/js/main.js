@@ -1,12 +1,13 @@
 // Boot, render loop, camera, input, hit feel and HUD for the vertical slice.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildWorld, updateWorld, updateGrass, world, frameAt, mkF, softTex, groundY } from './world.js';
+import { buildWorld, updateWorld, updateGrass, world, frameAt, mkF, softTex, groundY, inPuddle, HW, mood, sun, hemi } from './world.js';
+import { ScenePass, FX, on, setFX, skyEnvironment } from './gfx.js';
+import { Dust } from './dust.js';
 import { setEnvMap, WEAPONS } from './rider.js';
 import { loadModels } from './bike.js';
 import { Race } from './race.js';
@@ -19,35 +20,45 @@ const F = mkF();
 
 /* ---------------- renderer & post ---------------- */
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+let pixelRatio = Math.min(devicePixelRatio, 1.4);
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, .1, 20000);
 const pmrem = new THREE.PMREMGenerator(renderer);
-setEnvMap(pmrem.fromScene(new RoomEnvironment(), .04).texture);
+const roomEnv = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+setEnvMap(roomEnv);
+camera.layers.enable(1);   // layer 1 = small stuff that puddle reflections skip
 
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
-composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .3, .55, .9));
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType }));
+composer.setPixelRatio(pixelRatio); composer.setSize(innerWidth, innerHeight);
+let scenePass;   // added first, once the world exists
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .2, .5, 1.5));
 composer.addPass(new OutputPass());
 // scroll-fisheye-dolly-zoom: barrel pass with curve = 0.30·w², plus radial speed blur, vignette and grain
 const lens = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, curve: { value: 0 }, blur: { value: 0 }, aspect: { value: innerWidth / innerHeight }, vig: { value: .5 }, time: { value: 0 }, grain: { value: .03 }, flash: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, curve: { value: 0 }, blur: { value: 0 }, aspect: { value: innerWidth / innerHeight }, vig: { value: .5 }, time: { value: 0 }, grain: { value: .03 }, flash: { value: 0 }, grade: { value: 1 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float curve,blur,aspect,vig,time,grain,flash; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float curve,blur,aspect,vig,time,grain,flash,grade; varying vec2 vUv;
   float rnd(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
   void main(){
     vec2 c=vec2(.5), d=vUv-c, da=d*vec2(aspect,1.);
     float r2=dot(da,da)/(.25*aspect*aspect+.25);
     vec2 uv=c+d*(1.+curve*r2)/(1.+curve);
     float amt=blur*.07*r2; vec3 col=vec3(0.);
-    for(int i=0;i<12;i++){ float f=float(i)/11.; col+=texture2D(tDiffuse,c+(uv-c)*(1.-amt*f)).rgb; }
-    col/=12.;
+    if(blur<.004) col=texture2D(tDiffuse,uv).rgb;
+    else { for(int i=0;i<7;i++){ float f=float(i)/6.; col+=texture2D(tDiffuse,c+(uv-c)*(1.-amt*f)).rgb; } col/=7.; }
     float ca=.004*(blur+curve)*r2;
     col.r=mix(col.r,texture2D(tDiffuse,c+(uv-c)*(1.+ca)).r,.6);
-    col*=mix(1.,smoothstep(1.25,.2,sqrt(r2)),vig);
+    float l=dot(col,vec3(.2126,.7152,.0722));
+    vec3 g=mix(vec3(l),col,1.0+.28*(1.-abs(l*2.-1.)));                              // vibrance, strongest in the midtones
+    g=mix(g,g*g*(3.-2.*g),.42);                                                     // contrast curve
+    g*=mix(vec3(.90,1.0,1.13),vec3(1.07,1.005,.91),smoothstep(.08,.72,l));          // teal shadows, warm highlights
+    g+=vec3(.012,.010,.020)*(1.-smoothstep(0.,.35,l));
+    col=mix(col,clamp(g,0.,1.),grade);
+    col*=mix(1.,smoothstep(1.45,.25,sqrt(r2)),vig);
     col=mix(col,vec3(1.,.35,.2),flash*smoothstep(.2,1.,r2));
     col+=(rnd(vUv*vec2(1731.,977.)+fract(time))-.5)*grain;
     gl_FragColor=vec4(col,1.);
@@ -115,6 +126,7 @@ const hooks = {
     }
   },
   onCrash(r, by, cause) {
+    if (dust) { dust.puff(r.bike.root.position, 14); }
     r.bike.root.getWorldPosition(tmp); burst(tmp.add(new V3(0, .5, 0)), 26, '#c9b08a', 6);
     if (r.isPlayer) toast(cause === 'wall' ? 'You hit the wall' : cause === 'tractor' ? 'You hit a tractor' : 'You’re down', 'bad');
     else if (by && by.isPlayer) { slowmo = settings.reduceMotion ? 0 : .75; takedownVictim = r; toast(`${r.name} is down${cause === 'wall' ? ' — into the wall' : cause === 'tractor' ? ' — into a tractor' : ''}!`, 'good'); }
@@ -128,7 +140,7 @@ const hooks = {
   onToast: (m) => toast(m),
   onRemount(r) { if (r.isPlayer) toast('Back on the bike'); },
   onFinish() { finishT = 0; setTimeout(showResults, 2600); },
-  onWrecked() { setTimeout(() => { state = 'wrecked'; showOverlay('wrecked'); }, 900); },
+  onWrecked() { setTimeout(() => { if (race.phase !== 'wrecked') return; state = 'wrecked'; showOverlay('wrecked'); }, 900); },
 };
 
 /* ---------------- input ---------------- */
@@ -148,6 +160,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' || e.code === 'Escape') return togglePause();
   if (e.code === 'KeyT') return toggleSetting('autoRemount');
   if (e.code === 'KeyM') return toggleSetting('reduceMotion');
+  if (e.code === 'KeyG') return toggleFxPanel();
+  const fx = FX.find((f) => f.code === e.code); if (fx && race) return switchFX(fx.id);
   if (e.code === 'KeyJ') attack(e.shiftKey ? 'kick' : 'punch', 1);
   if (e.code === 'KeyL') attack(e.shiftKey ? 'kick' : 'punch', -1);
   if (e.code === 'Space') attack(e.shiftKey ? 'kick' : 'punch', 0);
@@ -200,6 +214,15 @@ function renderSettings() {
     el.classList.toggle('on', on); el.querySelector('b').textContent = on ? 'On' : 'Off';
   });
 }
+/* graphics switches: number row, or click the pills */
+let fxCtx = null;
+function switchFX(id) { setFX(id, !on[id], fxCtx); lens.uniforms.grade.value = on.grade ? 1 : 0; renderFX(); if (!$('fx').classList.contains('open')) toast(`${FX.find((f) => f.id === id).label} ${on[id] ? 'on' : 'off'}`); }
+function toggleFxPanel() { $('fx').classList.toggle('open'); }
+function renderFX() { $('fxList').querySelectorAll('button').forEach((b) => { b.classList.toggle('off', !on[b.dataset.fx]); b.setAttribute('aria-pressed', on[b.dataset.fx]); }); }
+$('fxList').innerHTML = FX.map((f) => `<button data-fx="${f.id}" aria-pressed="true"><b>${f.key}</b>${f.label}</button>`).join('');
+$('fxList').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && race) { switchFX(b.dataset.fx); b.blur(); } });
+document.querySelectorAll('[data-fxpanel]').forEach((b) => b.addEventListener('click', () => { toggleFxPanel(); b.blur(); }));
+
 document.querySelectorAll('[data-setting]').forEach((el) => el.addEventListener('click', () => toggleSetting(el.dataset.setting)));
 $('resume').addEventListener('click', togglePause);
 document.querySelectorAll('[data-restart]').forEach((b) => b.addEventListener('click', restart));
@@ -207,7 +230,7 @@ $('startBtn').addEventListener('click', begin);
 
 const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function showResults() {
-  if (state !== 'race') return;
+  if (state !== 'race' || race.phase !== 'finished') return;   // the race may have been restarted meanwhile
   state = 'results';
   const res = race.results();
   const me = res.find((x) => x.r.isPlayer);
@@ -273,11 +296,11 @@ function updateCamera(real) {
   camera.position.copy(camPos).add(camKick);
   camera.lookAt(camTgt); camera.fov = camFov; camera.updateProjectionMatrix();
   lensCurve = lerp(lensCurve, .3 * w * w + .02, damp(4, real));
-  lensBlur = lerp(lensBlur, blurT, damp(4, real));
+  lensBlur = lerp(lensBlur, on.mblur ? blurT * .3 : 0, damp(4, real));   // velocity blur does most of the work now
   flash = Math.max(0, flash - real * 1.5);
-  Object.assign(lens.uniforms, {}); lens.uniforms.curve.value = lensCurve; lens.uniforms.blur.value = lensBlur; lens.uniforms.flash.value = flash;
+  lens.uniforms.curve.value = lensCurve; lens.uniforms.blur.value = lensBlur; lens.uniforms.flash.value = flash;
 }
-function snapCamera() { chaseShot(player); camPos.copy(dPos); camTgt.copy(dTgt); camFov = dFov; }
+function snapCamera() { chaseShot(player); camPos.copy(dPos); camTgt.copy(dTgt); camFov = dFov; if (scenePass) scenePass.cut(); }
 
 /* ---------------- HUD ---------------- */
 const tags = [];
@@ -340,11 +363,52 @@ function updateHUD() {
   }
 }
 
+/* ---------------- effects driven by the race ---------------- */
+let dust = null;
+const F4 = mkF(), bodyPrev = new Map(), focus = new V3(), wet = new Map();
+function trackBody(list, key, p, f, lying) {
+  let b = bodyPrev.get(key); if (!b) bodyPrev.set(key, b = { p: p.clone(), f: new V3(), d: new V3(), last: p.clone() });
+  b.d.subVectors(p, b.last); if (b.d.lengthSq() > 25) b.d.set(0, 0, 0);
+  b.last.copy(p); b.p.copy(p); b.f.copy(f); b.lying = lying; list.push(b);
+}
+function updateEffects(real, dt) {
+  const list = scenePass.bodies; list.length = 0;
+  for (const r of race.racers) {
+    frameAt(r.s, F4); const p = r.bike.root.position;
+    trackBody(list, r, p, F4.t, r.state !== 'ride');
+    if (r.state !== 'ride') { trackBody(list, r.rider, r.rider.group.position, F4.t, true); continue; }
+    if (dt <= 0 || r.v < 6 || p.distanceToSquared(camera.position) > 4900) continue;
+    const water = inPuddle(r.s, r.d) || inPuddle(r.s - 1.4, r.d), k = r.isPlayer ? 1 : .6;
+    if (water) { dust.splash(p, F4.t, F4.n, r.v, Math.random() < 200 * dt * k ? 3 : 1); if (r.isPlayer && !wet.get(r) && r.v > 25) { camKick.y += settings.reduceMotion ? 0 : .05; } }
+    else { const want = r.v * 2.2 * dt * k, count = Math.floor(want + Math.random()); if (count) dust.roost(p, F4.t, F4.n, r.v, Math.abs(r.d) > HW, count, r.v * dt); }
+    wet.set(r, water);
+  }
+  for (const tr of race.tractors) { frameAt(tr.s, F4); if (dt > 0 && Math.random() < 9 * dt && tr.mesh.position.distanceToSquared(camera.position) < 6400) dust.roost(tr.mesh.position, F4.t, F4.n, 9, false, 1); }
+  dust.update(dt || real * .15, renderer.domElement.height);
+
+  // the mirror plane is the road surface a little way ahead of the camera
+  const m = scenePass.mirror, s = clamp(player.s + 11, 0, world.L); frameAt(s, F4);
+  m.p.copy(F4.p).addScaledVector(UP, .07); m.n.crossVectors(F4.t, F4.n).normalize(); if (m.n.y < 0) m.n.negate();
+  m.on = false; for (let q = player.s - 8; q < player.s + 90 && !m.on; q += 1.5) for (const d of [-2.7, -1, 1, 2.7]) if (inPuddle(q, d)) { m.on = true; break; }
+  scenePass.fx.material.uniforms.uGround.value = player.bike.root.position.y;
+  scenePass.dt = real; scenePass.exposure = settings.reduceMotion ? 0 : 1 / 95;
+}
+/** Drops render resolution a notch when the frame rate stays low, so slower machines keep a playable race. */
+const perf = { t: 0, n: 0, fps: 0 };
+function watchPerf(raw) {
+  if (document.hidden || raw > .25) { perf.t = perf.n = 0; return; }
+  perf.t += raw; perf.n++;
+  if (perf.t < 1.5) return;
+  perf.fps = perf.n / perf.t; perf.t = perf.n = 0;
+  if (state === 'race' && perf.fps < 48 && pixelRatio > .8) { pixelRatio = Math.max(.8, pixelRatio * .82); renderer.setPixelRatio(pixelRatio); composer.setPixelRatio(pixelRatio); }
+  $('fxFps').textContent = `${Math.round(perf.fps)} fps · ${Math.round(pixelRatio * 100)}% scale`;
+}
+
 /* ---------------- loop ---------------- */
 const clock = new THREE.Clock();
 let time = 0;
 function frame() {
-  const real = Math.min(clock.getDelta(), .05);
+  const raw = clock.getDelta(), real = Math.min(raw, .05); watchPerf(raw);
   time += real;
   let ts = 1;
   if (hitStop > 0) { hitStop -= real; ts = .06; }
@@ -354,9 +418,11 @@ function frame() {
   if (simOn) race.update(dt, readInput()); else readInput();
   for (const r of race.racers) r.rider.sync && r.rider.sync();
   updateCamera(real);
-  const focusS = player.state === 'ride' ? player.s : player.crash ? player.s : player.s;
-  updateGrass(focusS);
-  updateWorld(real, time, camera, player.bike.root.position);
+  updateGrass(player.s);
+  // centre the shadow map ahead of the player, where they are looking
+  frameAt(player.s, F); focus.copy(player.bike.root.position).addScaledVector(F.t, 42);
+  updateWorld(real, time, camera, focus);
+  updateEffects(real, dt);
   updateSparks(dt || real * .2);
   lens.uniforms.time.value = time;
   updateHUD();
@@ -371,14 +437,19 @@ const nextFrame = () => new Promise((r) => { requestAnimationFrame(() => r()); s
   $('loadMsg').textContent = 'Loading riders…'; $('lfill').style.width = '96%';
   await loadModels('assets/');
   sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: .09, map: softTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-  sparks.frustumCulled = false; scene.add(sparks);
+  sparks.frustumCulled = false; sparks.layers.set(1); scene.add(sparks);
+  dust = new Dust(scene); dust.points.layers.set(1);
+  scenePass = new ScenePass(renderer, scene, camera, sun, mood); composer.insertPass(scenePass, 0);
+  scenePass.setSize(innerWidth * pixelRatio, innerHeight * pixelRatio); scenePass.hideInMirror = world.road;
   race = new Race(scene, hooks); player = race.player;
   $('pgate').style.left = `${(world.sGate - world.sGrid) / (world.sFinish - world.sGrid) * 100}%`;
-  buildTags(); renderSettings();
+  fxCtx = { scene, sun, hemi, mood, roomEnv, skyEnv: skyEnvironment(renderer, world.skyMat), particles: [world.pollen, dust.points, sparks] };
+  for (const f of FX) setFX(f.id, true, fxCtx);
+  renderFX(); buildTags(); renderSettings();
   snapCamera();
   state = 'start'; showOverlay('start');
   frame();
   setTimeout(() => $('loading').classList.add('done'), 250);
   // debug hook for headless checks
-  window.rr = { race, get state() { return state; }, begin, restart, snapCamera, step(sec, inp = {}) { const base = { steer: 0, throttle: true, brake: false, block: false, run: true }; for (let i = 0; i < sec * 60; i++) race.update(1 / 60, { ...base, ...inp }); snapCamera(); } };
+  window.rr = { race, perf, renderer, scene, camera, composer, scenePass, on, fx: switchFX, frame, get state() { return state; }, begin, restart, snapCamera, step(sec, inp = {}) { const base = { steer: 0, throttle: true, brake: false, block: false, run: true }; for (let i = 0; i < sec * 60; i++) race.update(1 / 60, { ...base, ...inp }); snapCamera(); } };
 })();

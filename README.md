@@ -38,10 +38,36 @@ Then open `http://localhost:4190/game/` for the race, or `http://localhost:4190/
 | Block | `K` | Y |
 | Run back after a crash | Hold `W` | Hold A |
 | Pause | `P` | Start |
+| Graphics panel | `G` | |
 
 Hit a rider during their weapon wind-up to steal the weapon. Kicks shove riders sideways into walls and tractors.
 
+## Graphics switches
+
+Press `G` for the panel, or use the number row while riding.
+
+| Key | Effect | What it does here |
+|---|---|---|
+| `1` | Procedural noise | Colour variation on grass, rock, soil and leather |
+| `2` | Normal maps | Surface relief on terrain, road, walls, bark and suits |
+| `3` | Roughness map | Dry soil, damp mud, water, worn leather, snow |
+| `4` | Ambient occlusion | Contact darkening, from the depth buffer |
+| `5` | HDRI sky | The game's own HDR sky lights the scene and reflects in paint (generated, not a photo) |
+| `6` | Soft shadows | Shadows sharpen at contact and soften with distance (PCSS) |
+| `7` | Planar reflection | Puddles mirror the scene |
+| `8` | Subsurface scattering | Light glows through grass and leaves |
+| `9` | Particles | Dirt roost, puddle splashes, pollen, sparks |
+| `0` | Volumetric light | Sun shafts, ray-marched through the shadow map |
+| `-` | Motion blur | Velocity based, with each bike's own movement |
+| `=` | Color grade | Warm highlights, teal shadows, contrast |
+
+If the frame rate stays under 48 fps, render resolution steps down automatically.
+
 ## Code map (game)
+
+- `game/js/surfaces.js`: tileable noise, normal maps, and the shader patches for terrain, road, stone, foliage and soft shadows
+- `game/js/gfx.js`: frame pipeline (reflection, scene, occlusion, volumetric light, motion blur), sky lighting and the switches
+- `game/js/dust.js`: dirt, splash and clipping particles
 
 - `game/js/world.js`: terrain, road in track coordinates (`s` along, `d` across), walls, Gate City, finish line, sky, clouds and streamed grass
 - `game/js/bike.js`: procedural sport bike, procedural rider, and the loader that puts the licensed rider model (`game/assets/rider.glb`) on the pose rig

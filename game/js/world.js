@@ -2,6 +2,7 @@
 // Everything on the road is addressed in track coordinates (s = distance along the road, d = lateral offset, +d = rider's left).
 import * as THREE from 'three';
 import { mulberry32, fbm, ridged, vnoise, smooth, clamp, lerp, GLSL_NOISE } from './noise.js';
+import { U, maps, bakeSurfaces, installSoftShadows, patchTerrain, patchRoad, patchBlockUV, patchFoliage, trackNormal } from './surfaces.js';
 
 const V3 = THREE.Vector3;
 const UP = new V3(0, 1, 0);
@@ -226,16 +227,16 @@ const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a
 
 /* ---------------- lighting & mood ---------------- */
 export const mood = {
-  top: new THREE.Color('#8592b4'), hor: new THREE.Color('#e6c9c2'), cloud: new THREE.Color('#f6e3dc'), shade: new THREE.Color('#9a8c9c'),
-  sun: new THREE.Color('#ffd7ae'), sunI: 2.6, hemiS: new THREE.Color('#f3ddd6'), hemiG: new THREE.Color('#40602a'), hemiI: 1.1,
-  fog: .00105, sunDir: new V3(Math.cos(.34) * Math.sin(-2.0), Math.sin(.34), Math.cos(.34) * Math.cos(-2.0)).normalize(),
+  top: new THREE.Color('#3f6ba8'), hor: new THREE.Color('#e9c0a0'), cloud: new THREE.Color('#ffe2c6'), shade: new THREE.Color('#77799c'),
+  sun: new THREE.Color('#ffbf80'), sunI: 4.6, hemiS: new THREE.Color('#c9d3ea'), hemiG: new THREE.Color('#4d5a2c'), hemiI: 1.5,
+  fog: .00082, fogCol: new THREE.Color('#9f98ac'), sunDir: new V3(Math.cos(.31) * Math.sin(-2.0), Math.sin(.31), Math.cos(.31) * Math.cos(-2.0)).normalize(),
 };
 export let sun, hemi;
 
 /* ---------------- builders ---------------- */
 let scene;
 const F1 = mkF();
-const stoneMatFn = () => std('#d2cdd8', .92, 0, { map: stoneTex });
+const stoneMatFn = () => trackNormal(patchBlockUV(std('#d8cfd0', .9, 0, { map: stoneTex, normalMap: maps.wallN }), 9, 18), .55);
 let stoneMat, roofMat;
 
 function buildTerrain() {
@@ -265,8 +266,17 @@ function buildTerrain() {
     cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  const m = new THREE.Mesh(geo, std('#ffffff', .96, 0, { vertexColors: true }));
-  m.receiveShadow = true; scene.add(m);
+  // one vertex buffer, 64 index tiles, so land behind the camera isn't drawn
+  const mat = patchTerrain(std('#ffffff', .96, 0, { vertexColors: true })), T = 8, step = SEG / T, src = geo.index.array;
+  for (let tz = 0; tz < T; tz++) for (let tx = 0; tx < T; tx++) {
+    const idx = [];
+    for (let z = tz * step; z < (tz + 1) * step; z++) for (let x = tx * step; x < (tx + 1) * step; x++) { const o = (z * SEG + x) * 6; for (let k = 0; k < 6; k++) idx.push(src[o + k]); }
+    const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'color']) g.setAttribute(k, geo.attributes[k]);
+    g.setIndex(idx);
+    const b = new THREE.Box3(), q = new V3(); for (let i = 0; i < idx.length; i += 7) b.expandByPoint(q.fromBufferAttribute(pos, idx[i]));
+    g.boundingSphere = b.getBoundingSphere(new THREE.Sphere()); g.boundingSphere.radius += 12;
+    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m);
+  }
 
   // far mountain ring
   const fg = new THREE.PlaneGeometry(12000, 12000, 200, 200); fg.rotateX(-Math.PI / 2);
@@ -283,7 +293,7 @@ function buildTerrain() {
     fc[i * 3] = c.r; fc[i * 3 + 1] = c.g; fc[i * 3 + 2] = c.b;
   }
   fg.setAttribute('color', new THREE.BufferAttribute(fc, 3));
-  scene.add(new THREE.Mesh(fg, std('#ffffff', 1, 0, { vertexColors: true })));
+  scene.add(new THREE.Mesh(fg, patchTerrain(std('#ffffff', 1, 0, { vertexColors: true }))));
 }
 
 function buildRoad() {
@@ -306,11 +316,12 @@ function buildRoad() {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+  const m = new THREE.Mesh(g, patchRoad(new THREE.MeshStandardMaterial({
     map: roadMaps.map, normalMap: roadMaps.normalMap, normalScale: new THREE.Vector2(.75, .75), roughnessMap: roadMaps.roughnessMap,
     roughness: 1, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  }));
-  m.receiveShadow = true; scene.add(m);
+  })));
+  trackNormal(m.material, .5);
+  m.receiveShadow = true; world.road = m; scene.add(m);
 
   const COUNT = 3200;
   const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), std('#4d4843', .95), COUNT);
@@ -324,14 +335,43 @@ function buildRoad() {
     e.set(rand() * 3, rand() * 3, rand() * 3); q.setFromEuler(e); sc.set(k * (1 + rand() * .5), k * .7, k);
     mt.compose(pp, q, sc); im.setMatrixAt(i, mt);
   }
-  im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  im.castShadow = true; im.receiveShadow = true; im.layers.set(1); scene.add(im);
+}
+
+/* ---------------- puddles ---------------- */
+// Baked into a thin strip texture in track coordinates (u across, v along) so the shader and the splash logic agree.
+const PUD_W = 64, PUD_H = 4096, pudData = new Uint8Array(PUD_W * PUD_H);
+function buildPuddles() {
+  const r = mulberry32(4242), span = 2 * (HW + SH), list = [[52, -1.4, 6, 1.7], [66, 1.9, 5, 1.3]];
+  for (let s = 90; s < world.L - 20; s += 16 + r() * 34) {
+    const rut = [-2.7, -1, 1, 2.7][r() * 4 | 0];
+    list.push([s, rut + (r() - .5) * .6, 2.6 + r() * 5.5, .8 + r() * 1.3]);
+    if (r() < .35) list.push([s + 3 + r() * 4, -rut + (r() - .5), 2 + r() * 3, .6 + r() * .9]);
+  }
+  for (const [s, d, rs, rd] of list) {
+    const y0 = Math.floor((s - rs) / world.L * PUD_H), y1 = Math.ceil((s + rs) / world.L * PUD_H);
+    for (let y = Math.max(0, y0); y <= Math.min(PUD_H - 1, y1); y++) for (let x = 0; x < PUD_W; x++) {
+      const ds = ((y + .5) / PUD_H * world.L - s) / rs, dd = ((HW + SH) - (x + .5) / PUD_W * span - d) / rd, q = ds * ds + dd * dd;
+      if (q < 1) pudData[y * PUD_W + x] = Math.max(pudData[y * PUD_W + x], (1 - q * q) * 255);
+    }
+  }
+  const t = new THREE.DataTexture(pudData, PUD_W, PUD_H, THREE.RedFormat);
+  t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+  U.tPud.value = t; U.uRoadL.value = world.L;
+}
+/** True when track position (s, d) is standing in water. */
+export function inPuddle(s, d) {
+  if (Math.abs(d) > HW) return false;
+  const x = clamp(((HW + SH) - d) / (2 * (HW + SH)) * PUD_W | 0, 0, PUD_W - 1), y = clamp(s / world.L * PUD_H | 0, 0, PUD_H - 1);
+  return pudData[y * PUD_W + x] > 135;
 }
 
 function buildWalls() {
-  const segs = [];
+  const segs = [], wallMat = patchBlockUV(std('#e8e0d6', .92, 0, { map: maps.wall, normalMap: maps.wallN }), 1.9, 1.9);
+  trackNormal(wallMat, 1.3);
   for (const [a, b, side] of WALLS) for (let s = a * world.L; s < b * world.L; s += 2.6) segs.push([s, side]);
-  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(.75, 1, 2.75), std('#a19c97', .95, 0, { map: stoneTex }), segs.length);
-  const cap = new THREE.InstancedMesh(new THREE.BoxGeometry(.9, .14, 2.8), std('#6f6a66', .9), segs.length);
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(.75, 1, 2.75), wallMat, segs.length);
+  const cap = new THREE.InstancedMesh(new THREE.BoxGeometry(.9, .16, 2.8), wallMat, segs.length);
   const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), pp = new V3();
   segs.forEach(([s, side], i) => {
     frameAt(s, F1);
@@ -361,7 +401,7 @@ function meshIn(g, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
 const sprites = [];
 function addMist(p, sx, sy, op) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, color: mood.cloud, transparent: true, opacity: op, depthWrite: false }));
-  s.position.copy(p); s.scale.set(sx, sy, 1); s.material.rotation = rand() * 6; scene.add(s); sprites.push(s);
+  s.layers.set(1); s.position.copy(p); s.scale.set(sx, sy, 1); s.material.rotation = rand() * 6; scene.add(s); sprites.push(s);
 }
 
 function buildGate() {
@@ -407,74 +447,111 @@ function buildFinish() {
   scene.add(g);
 }
 
+/** Merges alpha-cut cards into one tree crown. Normals point out from the crown so it shades like a soft volume. */
+function crown(cards) {
+  const pos = [], nor = [], uv = [], col = [], idx = [];
+  for (const { c, u, w, n, ao } of cards) {
+    const b = pos.length / 3;
+    for (const [a, h] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const x = c.x + u.x * a + w.x * h, y = c.y + u.y * a + w.y * h, z = c.z + u.z * a + w.z * h;
+      pos.push(x, y, z); uv.push((a + 1) / 2, (h + 1) / 2); col.push(ao, ao, ao);
+      const m = n.clone().add(new V3(u.x * a + w.x * h, u.y * a + w.y * h, u.z * a + w.z * h).multiplyScalar(.35)).normalize(); nor.push(m.x, m.y, m.z);
+    }
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  return g;
+}
+function leafyCrown() {
+  const r = mulberry32(91), cards = [], mid = new V3(0, 5.0, 0);
+  const blobs = [[0, 5.3, 0, 1.9], [1.3, 4.5, .5, 1.35], [-1.1, 4.6, .9, 1.3], [-.4, 4.4, -1.3, 1.35], [.5, 6.4, -.2, 1.2]];
+  for (const [bx, by, bz, br] of blobs) for (let i = 0; i < 9; i++) {
+    const a = r() * 6.283, h = r() * 2 - 1, k = Math.sqrt(1 - h * h), n = new V3(Math.cos(a) * k, h, Math.sin(a) * k);
+    const c = new V3(bx, by, bz).addScaledVector(n, br * (.55 + r() * .4)), size = .95 + r() * .5;
+    const face = n.clone().add(new V3(r() - .5, r() - .5, r() - .5).multiplyScalar(1.1)).normalize();
+    const u = new V3().crossVectors(Math.abs(face.y) > .9 ? new V3(1, 0, 0) : UP, face).normalize(), w = new V3().crossVectors(face, u);
+    const out = c.clone().sub(mid).normalize();
+    cards.push({ c, u: u.multiplyScalar(size), w: w.multiplyScalar(size), n: out, ao: .5 + .5 * smooth(3.4, 6.4, c.y + out.length() * .4) });
+  }
+  return crown(cards);
+}
+function pineCrown() {
+  const r = mulberry32(17), cards = [];
+  for (let t = 0; t < 10; t++) {
+    const f = t / 9, y = 1.7 + f * 7.4, R = 2.35 * (1 - f) + .42, n = 7 - Math.floor(f * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i + r() * .5 + t * .37) / n * 6.283, dir = new V3(Math.cos(a), 0, Math.sin(a)), side = new V3(-dir.z, 0, dir.x);
+      const tip = dir.clone().multiplyScalar(R).setY(-R * .42), half = tip.clone().multiplyScalar(-.5);
+      cards.push({ c: new V3(0, y + .3, 0).addScaledVector(tip, .5), u: side.multiplyScalar(R * .52 + .12), w: half, n: dir.clone().multiplyScalar(.85).add(new V3(0, .65, 0)).normalize(), ao: .5 + .5 * f });
+    }
+  }
+  return crown(cards);
+}
 function buildTrees() {
-  const MAX = 6000;
-  const trunkG = new THREE.CylinderGeometry(.22, .34, 2.6, 6); trunkG.translate(0, 1.3, 0);
-  const pineG = new THREE.ConeGeometry(2.2, 6.5, 8); pineG.translate(0, 5.2, 0);
-  const pine2 = new THREE.ConeGeometry(1.5, 4.6, 8); pine2.translate(0, 8, 0);
-  const roundG = new THREE.IcosahedronGeometry(2.4, 1); roundG.scale(1, .85, 1); roundG.translate(0, 4.6, 0);
-  const trunks = new THREE.InstancedMesh(trunkG, std('#4a3628', .95), MAX);
-  const p1 = new THREE.InstancedMesh(pineG, std('#ffffff', .9), MAX), p2 = new THREE.InstancedMesh(pine2, std('#ffffff', .9), MAX);
-  const rd = new THREE.InstancedMesh(roundG, std('#ffffff', .9, 0, { flatShading: true }), MAX);
+  const MAX = 5200;
+  const trunkG = new THREE.CylinderGeometry(.13, .3, 4.6, 7); trunkG.translate(0, 2.2, 0);
+  const cardMat = (map, sway) => patchFoliage(std('#ffffff', .78, 0, { map, alphaTest: .42, vertexColors: true, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide }), { sway });
+  const trunkM = trackNormal(std('#5b4636', .95, 0, { normalMap: U.tRockN.value }), 1.2);
+  const kinds = { pine: [pineCrown(), cardMat(maps.pine, .12)], leaf: [leafyCrown(), cardMat(maps.leaf, .22)] };
+  const cellsOf = new Map(), CELLM = 210;    // trees are grouped by map tile so only tiles in view (or casting into it) are drawn
   const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), pp = new V3(), c = new THREE.Color();
-  const pineC = new THREE.Color('#24432a'), pineC2 = new THREE.Color('#355a32'), roundC = new THREE.Color('#4c7a2e'), roundC2 = new THREE.Color('#6c8f3a');
-  let nt = 0, np = 0, nr = 0;
+  const pineC = new THREE.Color('#4f7a4a'), pineC2 = new THREE.Color('#6d9455'), roundC = new THREE.Color('#7fa646'), roundC2 = new THREE.Color('#b0b44c'), gold = new THREE.Color('#d9a441');
+  let nt = 0;
   for (let a = 0; a < 30000 && nt < MAX; a++) {
     const x = (rand() - .5) * 2300, z = (rand() - .5) * 2300;
     const r = nearestRoad(x, z), dist = r ? r.dist : 999;
-    if (dist < 11) continue;
+    if (dist < 10.5) continue;
     if (r && Math.abs(r.s - world.sGate) < 120 && dist < 120) continue;
-    const dens = smooth(.42, .6, fbm(x * .006 + 40, z * .006, 3)) * (dist < 60 ? .55 : 1);
+    const dens = smooth(.42, .6, fbm(x * .006 + 40, z * .006, 3)) * (dist < 60 ? .7 : 1);
     if (rand() > dens) continue;
     const y = terrainHeight(x, z);
     if (y > world.snowY - 20 || y < -60) continue;
-    const isPine = y > 90 || rand() < .35;
-    const k = .75 + rand() * .75; pp.set(x, y - .2, z); q.setFromAxisAngle(UP, rand() * 6); sc.set(k, k * (.9 + rand() * .3), k);
-    mt.compose(pp, q, sc); trunks.setMatrixAt(nt++, mt);
-    if (isPine) { c.copy(pineC).lerp(pineC2, rand()); p1.setMatrixAt(np, mt); p1.setColorAt(np, c); p2.setMatrixAt(np, mt); p2.setColorAt(np, c); np++; }
-    else { c.copy(roundC).lerp(roundC2, rand()); rd.setMatrixAt(nr, mt); rd.setColorAt(nr, c); nr++; }
+    const isPine = y > 90 || rand() < .4;
+    const k = .8 + rand() ** 2 * .95; pp.set(x, y - .25, z); q.setFromAxisAngle(UP, rand() * 6.283); sc.set(k, k * (.9 + rand() * .35), k);
+    mt.compose(pp, q, sc); nt++;
+    if (isPine) c.copy(pineC).lerp(pineC2, rand()); else { c.copy(roundC).lerp(roundC2, rand()); if (rand() < .18) c.lerp(gold, .7); }
+    const key = `${isPine ? 'pine' : 'leaf'},${Math.floor(x / CELLM)},${Math.floor(z / CELLM)}`;
+    if (!cellsOf.has(key)) cellsOf.set(key, []);
+    cellsOf.get(key).push([mt.clone(), c.clone()]);
   }
-  for (const [m, n] of [[trunks, nt], [p1, np], [p2, np], [rd, nr]]) { m.count = n; m.castShadow = true; m.receiveShadow = true; scene.add(m); }
+  for (const [key, list] of cellsOf) {
+    const [geo, mat] = kinds[key.split(',')[0]];
+    const top = new THREE.InstancedMesh(geo, mat, list.length), trunk = new THREE.InstancedMesh(trunkG, trunkM, list.length);
+    list.forEach(([m, col], i) => { top.setMatrixAt(i, m); top.setColorAt(i, col); trunk.setMatrixAt(i, m); });
+    for (const m of [top, trunk]) { m.computeBoundingSphere(); m.castShadow = m.receiveShadow = true; scene.add(m); }
+  }
 }
 
 /* ---------- grass streamed in chunks around the player (endless-riding-parallax: one distance station drives a recycled pool) ---------- */
-const grassMat = new THREE.ShaderMaterial({
-  fog: true, side: THREE.DoubleSide,
-  uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { time: { value: 0 }, base: { value: new THREE.Color('#25401a') }, tip: { value: new THREE.Color('#8fb85a') }, light: { value: new THREE.Color(1, 1, 1) } }]),
-  vertexShader: `#include <common>
-  #include <fog_pars_vertex>
-  uniform float time; varying float vH; varying vec3 vCol;
-  void main(){
-    vec3 p=position; float hgt=uv.y; p.x*=(1.-hgt*.85);
-    vec4 wp=modelMatrix*instanceMatrix*vec4(p,1.);
-    float w=sin(time*1.9+wp.x*.35+wp.z*.25)*.5+.5, gust=sin(time*.7+wp.x*.05+wp.z*.03)*.5+.5;
-    wp.x+=(w*.22+gust*.38)*hgt*hgt; wp.z+=w*.12*hgt*hgt;
-    vH=hgt;
-    #ifdef USE_INSTANCING_COLOR
-      vCol=instanceColor;
-    #else
-      vCol=vec3(1.);
-    #endif
-    vec4 mvPosition=viewMatrix*wp; gl_Position=projectionMatrix*mvPosition;
-    #include <fog_vertex>
-  }`,
-  fragmentShader: `#include <common>
-  #include <fog_pars_fragment>
-  uniform vec3 base,tip,light; varying float vH; varying vec3 vCol;
-  void main(){
-    vec3 c=mix(base,tip*vCol,smoothstep(0.,1.,vH))*light;
-    gl_FragColor=vec4(c,1.);
-    #include <fog_fragment>
-  }`,
-});
-const CHUNK = 16, CHUNKS = 22, BLADES = 1400, FLOWERS = 120;
+let grassMat;
+/** One instance is a clump of six curved blades. Normals lean upward so the meadow is lit as one surface. */
+function clumpGeometry() {
+  const r = mulberry32(8), pos = [], nor = [], uv = [], idx = [];
+  for (let b = 0; b < 6; b++) {
+    const a = r() * 6.283, ox = (r() - .5) * .62, oz = (r() - .5) * .62, h = .34 + r() * .42, w = .020 + r() * .018, lean = .08 + r() * .26, fx = Math.cos(a), fz = Math.sin(a), base = pos.length / 3;
+    for (let k = 0; k <= 3; k++) {
+      const t = k / 3, ww = w * (1 - t * t), y = h * t * (1 - lean * t * .35), f = lean * t * t;
+      for (const sd of k === 3 ? [0] : [-1, 1]) { pos.push(ox + fx * f - fz * ww * sd, y, oz + fz * f + fx * ww * sd); nor.push(fx * .28 - fz * sd * .3, .9, fz * .28 + fx * sd * .3); uv.push((sd + 1) / 2, t); }
+    }
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2, base + 2, base + 3, base + 4, base + 3, base + 5, base + 4, base + 4, base + 5, base + 6);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  return g;
+}
+const CHUNK = 16, CHUNKS = 17, BLADES = 1700, FLOWERS = 110;
 const grass = { im: null, fl: null, slots: [] };
 function buildGrass() {
-  const geo = new THREE.PlaneGeometry(.14, .95, 1, 4); geo.translate(0, .47, 0);
-  grass.im = new THREE.InstancedMesh(geo, grassMat, CHUNKS * BLADES);
-  grass.fl = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.07, 0), std('#ffffff', .6, 0, { emissive: '#ffffff', emissiveIntensity: .15 }), CHUNKS * FLOWERS);
+  // the unused 1x1 map only makes three.js pass uv through to the shader
+  grassMat = patchFoliage(std('#ffffff', .72, 0, { map: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), side: THREE.DoubleSide }), { grass: true, sway: .2 });
+  grassMat.map.needsUpdate = true;
+  grass.im = new THREE.InstancedMesh(clumpGeometry(), grassMat, CHUNKS * BLADES); grass.im.receiveShadow = true;
+  grass.fl = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.045, 0), std('#ffffff', .6, 0, { emissive: '#ffffff', emissiveIntensity: .15 }), CHUNKS * FLOWERS);
   grass.im.frustumCulled = grass.fl.frustumCulled = false;
   for (let i = 0; i < CHUNKS; i++) grass.slots.push(-1);
+  grass.im.layers.set(1); grass.fl.layers.set(1);
   scene.add(grass.im, grass.fl);
   updateGrass(0, true);
 }
@@ -487,15 +564,16 @@ function fillChunk(slot, chunk) {
     const idx = slot * BLADES + b;
     const s = (chunk + r()) * CHUNK; frameAt(s, F);
     const side = r() < .5 ? -1 : 1;
-    const d = side * (HW + SH - .2 + r() ** 1.6 * 42);
+    const d = side * (HW + SH - .5 + r() ** 1.75 * 44);
     const nearGate = Math.abs(s - world.sGate) < 30 && Math.abs(d) < 26, nearFinish = Math.abs(s - world.sFinish) < 8 && Math.abs(d) < 8;
     if (s > world.L || nearGate || nearFinish || (wallSideAt(s) === side && Math.abs(d) < HW + 1.2)) { grass.im.setMatrixAt(idx, hide); continue; }
     pp.copy(F.p).addScaledVector(F.n, d);
     const y = terrainHeight(pp.x, pp.z);
-    pp.y = y - .05; q.setFromAxisAngle(UP, r() * 6); const k = .7 + r() * .9; sc.set(k, k * (.8 + r() * .7), k);
+    const patchy = fbm(pp.x * .06, pp.z * .06, 2), edge = smooth(HW + SH - .6, HW + SH + 2.2, Math.abs(d));
+    pp.y = y - .06; q.setFromAxisAngle(UP, r() * 6.283); const k = (.75 + r() * .6) * (.6 + patchy * .9); sc.set(k * 1.15, k * (.45 + .55 * edge) * (.8 + r() * .6), k * 1.15);
     mt.compose(pp, q, sc); grass.im.setMatrixAt(idx, mt);
-    c.setHSL(.22 + r() * .06, .4 + r() * .2, .45 + r() * .2); c.convertSRGBToLinear(); grass.im.setColorAt(idx, c.multiplyScalar(1.45));
-    if (nf < FLOWERS && r() < .12) { pp.y = y + .5 + r() * .3; mt.compose(pp, q, sc.setScalar(.8 + r() * .6)); grass.fl.setMatrixAt(slot * FLOWERS + nf, mt); grass.fl.setColorAt(slot * FLOWERS + nf, flowerCols[r() * 4 | 0]); nf++; }
+    c.setHSL(.235 + r() * .055 - smooth(.52, .75, patchy) * .06, .44 + r() * .16, .40 + r() * .13, THREE.SRGBColorSpace); grass.im.setColorAt(idx, c);
+    if (nf < FLOWERS && r() < .12) { pp.y = y + .3 + r() * .22; mt.compose(pp, q, sc.setScalar(.8 + r() * .6)); grass.fl.setMatrixAt(slot * FLOWERS + nf, mt); grass.fl.setColorAt(slot * FLOWERS + nf, flowerCols[r() * 4 | 0]); nf++; }
   }
   for (; nf < FLOWERS; nf++) grass.fl.setMatrixAt(slot * FLOWERS + nf, hide);
   grass.slots[slot] = chunk;
@@ -520,26 +598,28 @@ const PCOUNT = innerWidth < 800 ? 425 : 920, PB = 30;
 function buildSky() {
   skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: mood.top }, horizon: { value: mood.hor }, cloudCol: { value: mood.cloud }, shadeCol: { value: mood.shade }, sunCol: { value: mood.sun }, sunDir: { value: mood.sunDir }, time: { value: 0 }, cloudAmt: { value: .55 } },
+    uniforms: { top: { value: mood.top }, horizon: { value: mood.hor }, cloudCol: { value: mood.cloud }, shadeCol: { value: mood.shade }, sunCol: { value: mood.sun }, sunDir: { value: mood.sunDir }, time: { value: 0 }, cloudAmt: { value: .55 }, uGround: { value: 0 }, tNoise: U.tNoise },
     vertexShader: `varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.); gl_Position=p.xyww; }`,
-    fragmentShader: `varying vec3 vDir; uniform vec3 top,horizon,cloudCol,shadeCol,sunCol,sunDir; uniform float time,cloudAmt; ${GLSL_NOISE}
+    fragmentShader: `varying vec3 vDir; uniform vec3 top,horizon,cloudCol,shadeCol,sunCol,sunDir; uniform float time,cloudAmt,uGround; uniform sampler2D tNoise;
+    // three octave groups from the baked noise: cheap enough to sample again towards the sun for cloud lighting
+    float dens(vec2 p){ vec2 w=(texture2D(tNoise,p*.06).rg-.5)*.35; float n=texture2D(tNoise,p*.045+w*.3).r*.58+texture2D(tNoise,p*.17+w).g*.28+texture2D(tNoise,p*.52-w).g*.14; return smoothstep(.56-cloudAmt*.18,.80,n); }
     void main(){
-      vec3 d=normalize(vDir); float y=max(d.y,0.);
-      vec3 col=mix(horizon,top,pow(y,.55));
-      float sd=max(dot(d,normalize(sunDir)),0.);
-      col+=sunCol*(pow(sd,8.)*.35+pow(sd,300.)*3.);
+      vec3 d=normalize(vDir), S=normalize(sunDir); float y=max(d.y,0.), sd=max(dot(d,S),0.);
+      vec3 col=mix(horizon,mix(horizon,top,.62),smoothstep(0.,.22,y)); col=mix(col,top,smoothstep(.12,.75,y));
+      col=mix(col,sunCol*1.05,pow(sd,12.)*.34*(1.-y*.6));
+      col+=sunCol*(pow(sd,40.)*.35+pow(sd,260.)*1.4+smoothstep(.99945,.9998,sd)*42.);
       if(d.y>0.){
-        vec2 uv=d.xz/(d.y+.12)*1.4+vec2(time*.004,time*.0015);
-        float c=fbm(uv), c2=fbm(uv*1.8+3.);
-        float cov=smoothstep(.48-cloudAmt*.22,.82,c);
-        vec3 cc=mix(shadeCol,cloudCol,smoothstep(.3,.85,c2))+sunCol*pow(sd,4.)*.3;
-        col=mix(col,cc,cov*smoothstep(0.,.22,d.y)*.92);
-      }
-      gl_FragColor=vec4(col,1.);
+        vec2 uv=d.xz/(d.y+.16)*2.2+vec2(time*.006,time*.0025), toSun=S.xz*.30;
+        float c=dens(uv), shade=dens(uv+toSun*.5)*.5+dens(uv+toSun)*.5;
+        float lit=exp(-shade*2.1), rim=pow(sd,9.)*(1.-c)*1.5;
+        vec3 cc=mix(shadeCol*.62,cloudCol*.95,lit)+sunCol*(rim+pow(sd,4.)*lit*.3);
+        float haze=smoothstep(.02,.26,d.y); col=mix(col,mix(mix(horizon,cc,.55),cc,haze),c*smoothstep(0.,.13,d.y)*.95);
+      } else col=mix(col,mix(col,vec3(.16,.17,.075)+sunCol*.05,smoothstep(0.,-.12,d.y)),uGround);
+      gl_FragColor=vec4(col*mix(mix(.60,.80,smoothstep(0.,.5,y)),1.,uGround),1.);
     }`,
   });
   sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 24), skyMat);
-  sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+  sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky); world.skyMat = skyMat;
 }
 function buildClouds() {
   const mat = (layer) => new THREE.ShaderMaterial({
@@ -558,25 +638,30 @@ function buildClouds() {
       gl_FragColor=vec4(cc,a*(.9-layer*.18));
     }`,
   });
-  [-24, -14, -4].forEach((y, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(10000, 10000).rotateX(-Math.PI / 2), mat(i)); m.position.y = y; m.renderOrder = 2; scene.add(m); cloudPlanes.push(m); });
+  [-24, -14, -4].forEach((y, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(10000, 10000).rotateX(-Math.PI / 2), mat(i)); m.position.y = y; m.renderOrder = 2; m.layers.set(1); scene.add(m); cloudPlanes.push(m); });
   for (let i = 0; i < 90; i++) addMist(new V3(-380 - rand() * 600, -10 + rand() * 30, -900 + rand() * 1900), 160 + rand() * 160, 40 + rand() * 30, .5);
 }
 function buildParticles() {
   const g = new THREE.BufferGeometry(), arr = new Float32Array(PCOUNT * 3);
   for (let i = 0; i < PCOUNT; i++) { arr[i * 3] = (rand() - .5) * 2 * PB; arr[i * 3 + 1] = (rand() - .5) * PB; arr[i * 3 + 2] = (rand() - .5) * 2 * PB; }
   g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-  particles = new THREE.Points(g, new THREE.PointsMaterial({ size: .14, map: softTex, transparent: true, depthWrite: false, color: '#fff0c8', opacity: .75 }));
-  particles.frustumCulled = false; scene.add(particles);
+  particles = new THREE.Points(g, new THREE.PointsMaterial({ size: .085, map: softTex, transparent: true, depthWrite: false, color: '#fff0c8', opacity: .75 }));
+  particles.frustumCulled = false; particles.layers.set(1); world.pollen = particles; scene.add(particles);
 }
 const wrap = (v, b) => ((v + b) % (2 * b) + 2 * b) % (2 * b) - b;
 
 /** Per-frame world animation. focus is where the sun's shadow map is centred. */
+const sunRight = new V3(), sunUp = new V3();
 export function updateWorld(dt, t, camera, focus) {
+  U.uTime.value = t;
   skyMat.uniforms.time.value = t;
   cloudPlanes.forEach((m) => (m.material.uniforms.time.value = t));
-  grassMat.uniforms.time.value = t;
   sky.position.copy(camera.position);
-  sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(mood.sunDir, 400);
+  // snap the shadow camera to whole texels so shadow edges don't crawl as you ride
+  sunRight.crossVectors(UP, mood.sunDir).normalize(); sunUp.crossVectors(mood.sunDir, sunRight);
+  const texel = SHADOW * 2 / sun.shadow.mapSize.x, a0 = focus.dot(sunRight), b0 = focus.dot(sunUp);
+  sun.target.position.copy(focus).addScaledVector(sunRight, Math.round(a0 / texel) * texel - a0).addScaledVector(sunUp, Math.round(b0 / texel) * texel - b0);
+  sun.position.copy(sun.target.position).addScaledVector(mood.sunDir, 400);
   const a = particles.geometry.attributes.position.array, cp = camera.position;
   for (let i = 0; i < PCOUNT; i++) {
     const j = i * 3;
@@ -588,21 +673,24 @@ export function updateWorld(dt, t, camera, focus) {
   particles.geometry.attributes.position.needsUpdate = true;
 }
 
+const SHADOW = 85;   // half-width of the shadow map, metres
 export async function buildWorld(sc, renderer, progress) {
+  installSoftShadows();
   scene = sc;
   anisotropy = renderer.capabilities.getMaxAnisotropy();
   scene.fog = new THREE.FogExp2(mood.hor.getHex(), mood.fog);
-  scene.fog.color.copy(mood.hor);
+  scene.fog.color.copy(mood.fogCol);
   hemi = new THREE.HemisphereLight(mood.hemiS, mood.hemiG, mood.hemiI); scene.add(hemi);
   sun = new THREE.DirectionalLight(mood.sun, mood.sunI);
-  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 900 });
-  sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
+  sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
+  Object.assign(sun.shadow.camera, { left: -SHADOW, right: SHADOW, top: SHADOW, bottom: -SHADOW, near: 1, far: 900 });
+  sun.shadow.bias = -.00025; sun.shadow.normalBias = .09;
   scene.add(sun, sun.target);
+  await progress('Weathering stone and soil…', 2); bakeSurfaces(anisotropy);
   makeTextures(); stoneMat = stoneMatFn(); roofMat = std('#5d5a66', .8);
   await progress('Laying the road…', 6); buildRoadPath();
   await progress('Raising the meadows…', 16); buildTerrain();
-  await progress('Carving the road and walls…', 46); buildRoad(); buildWalls();
+  await progress('Carving the road and walls…', 46); buildPuddles(); buildRoad(); buildWalls();
   await progress('Building the Gate City…', 58); buildGate(); buildFinish();
   await progress('Planting trees…', 68); buildTrees();
   await progress('Growing grass…', 82); buildGrass();

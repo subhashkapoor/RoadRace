@@ -15,14 +15,17 @@ html,body{height:100%;background:#0d0f14;color:var(--paper);font-family:'Barlow 
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:10px}
 .kicker{font:600 13px/1 'Barlow Condensed';letter-spacing:.26em;text-transform:uppercase;color:var(--saffron)}
 kbd{display:inline-block;min-width:22px;text-align:center;border:1px solid var(--line);padding:1px 7px;border-radius:4px;background:rgba(255,255,255,.1);font:600 14px 'Barlow Condensed';letter-spacing:.04em;color:var(--paper)}
-#hud{position:fixed;inset:0;pointer-events:none}
+#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 1px 3px rgba(20,12,8,.55),0 0 18px rgba(20,12,8,.35)}
+#hud .kicker{color:#ffd9bd}
+.prog .track{box-shadow:0 0 10px rgba(20,12,8,.35);background:rgba(20,12,8,.35)}
+.prog .lab{color:var(--paper)}
 .hud-tl{position:absolute;left:clamp(16px,3vw,40px);top:24px}
 .pos{font:400 80px/.85 'Bebas Neue'}
 .pos small{font-size:34px;color:var(--muted)}
 .hud-tr{position:absolute;right:clamp(16px,3vw,40px);top:24px;text-align:right}
 .timer{font:400 46px/.9 'Bebas Neue';letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-top:6px}
 .prog{position:absolute;left:50%;top:34px;transform:translateX(-50%);width:min(440px,40vw)}
-.prog .track{height:4px;background:rgba(255,255,255,.2);border-radius:2px;position:relative}
+.prog .track{height:4px;border-radius:2px;position:relative}
 .prog .fill{position:absolute;left:0;top:0;bottom:0;background:var(--saffron);border-radius:2px}
 .prog .gate{position:absolute;top:-5px;width:2px;height:14px;background:var(--paper)}
 .prog .lab{display:flex;justify-content:space-between;margin-top:8px;font:600 11px 'Barlow Condensed';letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
@@ -87,6 +90,15 @@ td:first-child{font:400 26px 'Bebas Neue';width:36px;color:var(--muted)}
 td small{display:block;color:var(--muted);font-size:13px;letter-spacing:.06em}
 td:nth-child(3),td:nth-child(4){text-align:right;font-variant-numeric:tabular-nums}
 tr.me td{color:var(--saffron)} tr.me td:first-child{color:var(--saffron)}
+#fx{position:fixed;right:clamp(12px,2vw,28px);top:50%;transform:translate(24px,-50%);width:218px;z-index:6;opacity:0;visibility:hidden;transition:opacity .25s,transform .25s,visibility 0s linear .25s}
+#fx.open{opacity:1;visibility:visible;transform:translate(0,-50%);transition:opacity .25s,transform .25s}
+.fx-head{display:flex;justify-content:space-between;font:600 13px 'Barlow Condensed';color:var(--paper);text-shadow:0 1px 6px rgba(0,0,0,.7);padding:0 4px 6px;font-variant-numeric:tabular-nums}
+#fxList{display:grid;gap:4px}
+#fxList button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:12px;align-items:center;width:100%;height:32px;padding:0 12px;border-radius:7px;background:#fff;color:#16203a;font:600 16px 'Barlow Condensed';transition:background .15s,color .15s}
+#fxList b{width:12px;color:#b4531a;font-weight:700;text-align:center}
+#fxList button.off{background:rgba(13,15,20,.6);color:var(--muted)}
+#fxList button.off b{color:var(--muted)}
+#fxList button:focus-visible{outline:2px solid var(--saffron);outline-offset:2px}
 #loading{position:fixed;inset:0;background:#0d0f14;display:grid;place-items:center;z-index:10;transition:opacity .9s}
 #loading.done{opacity:0;pointer-events:none}
 #loading p{margin-top:12px;font-size:20px;color:var(--muted)}
@@ -114,8 +126,13 @@ tr.me td{color:var(--saffron)} tr.me td:first-child{color:var(--saffron)}
   <div class="hud-br"><div class="speed" id="speed">0</div><small>km/h</small></div>
   <div class="count" id="count"></div>
   <div id="prompt" class="glass"></div>
-  <div class="keys"><kbd>W</kbd> ride · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>J</kbd>/<kbd>L</kbd> punch left/right · <kbd>Shift</kbd> kick · <kbd>K</kbd> block · <kbd>P</kbd> pause</div>
+  <div class="keys"><kbd>W</kbd> ride · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>J</kbd>/<kbd>L</kbd> punch left/right · <kbd>Shift</kbd> kick · <kbd>K</kbd> block · <kbd>G</kbd> graphics · <kbd>P</kbd> pause</div>
 </div>
+
+<aside id="fx" aria-label="Graphics effects">
+  <div class="fx-head"><span>Graphics</span><span id="fxFps"></span></div>
+  <div id="fxList"></div>
+</aside>
 
 <section class="overlay" id="start">
   <div class="card glass">
@@ -133,7 +150,7 @@ tr.me td{color:var(--saffron)} tr.me td:first-child{color:var(--saffron)}
       <div><span>Pause</span><b><kbd>P</kbd></b></div>
     </div>
     <p style="font-size:16px">Hit a rider while they wind up a weapon to steal it. Kick riders into walls and tractors. Gamepad works too.</p>
-    <div class="btns"><button class="btn primary" id="startBtn">Race · Enter</button></div>
+    <div class="btns"><button class="btn primary" id="startBtn">Race · Enter</button><button class="btn" data-fxpanel>Graphics · G</button></div>
   </div>
 </section>
 
@@ -143,7 +160,7 @@ tr.me td{color:var(--saffron)} tr.me td:first-child{color:var(--saffron)}
     <h2>Catch your breath</h2>
     <button class="toggle" data-setting="autoRemount"><span>Auto-remount after a crash <kbd>T</kbd></span><b>Off</b></button>
     <button class="toggle" data-setting="reduceMotion"><span>Reduce motion (caps fisheye, no slow-mo) <kbd>M</kbd></span><b>Off</b></button>
-    <div class="btns"><button class="btn primary" id="resume">Resume · P</button><button class="btn" data-restart>Restart race</button><a class="btn" href="../intro/">Back to intro</a></div>
+    <div class="btns"><button class="btn primary" id="resume">Resume · P</button><button class="btn" data-fxpanel>Graphics · G</button><button class="btn" data-restart>Restart race</button><a class="btn" href="../intro/">Back to intro</a></div>
   </div>
 </section>
 

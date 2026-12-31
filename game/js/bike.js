@@ -1,9 +1,11 @@
 // Detailed procedural sport bike and leather-suited rider.
 // Static parts are merged into one mesh per material to keep draw calls low (7 bikes on screen).
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+import { U, trackNormal } from './surfaces.js';
 
 const V3 = THREE.Vector3;
 const { PI } = Math;
@@ -121,8 +123,8 @@ function sideExtrude(points, width, bevel = .04, curves = 14) {
   const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * .85, bevelSegments: 4, curveSegments: curves });
   g.translate(0, 0, -depth / 2);
   g.rotateY(-PI / 2); // shape x -> +z (forward), extrusion -> x (across)
-  g.computeVertexNormals();
-  return g;
+  g.deleteAttribute('normal');
+  return toCreasedNormals(g, .72);   // smooth over the bevels, keep real edges sharp
 }
 /** Smooth tapered limb hanging down -y from its joint. */
 function limbGeo(len, r0, r1, seg = 14) {
@@ -330,12 +332,40 @@ export async function loadModels(base) {
   }
 }
 
+/**
+ * Merges vertices that fall in the same small cell. The source model has 262k triangles for one rider; at riding
+ * distance about a tenth of that looks the same, and the time saved pays for the lighting effects.
+ */
+function simplify(geo, cell) {
+  const P = geo.attributes.position, N = geo.attributes.normal, T = geo.attributes.uv, SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight, ix = geo.index;
+  const ids = new Map(), remap = new Uint32Array(P.count), first = [], pos = [], nor = [], cnt = [];
+  for (let i = 0; i < P.count; i++) {
+    const key = Math.floor(P.getX(i) / cell) + ',' + Math.floor(P.getY(i) / cell) + ',' + Math.floor(P.getZ(i) / cell);
+    let k = ids.get(key);
+    if (k === undefined) { k = first.length; ids.set(key, k); first.push(i); pos.push(0, 0, 0); nor.push(0, 0, 0); cnt.push(0); }
+    remap[i] = k; cnt[k]++;
+    pos[k * 3] += P.getX(i); pos[k * 3 + 1] += P.getY(i); pos[k * 3 + 2] += P.getZ(i); nor[k * 3] += N.getX(i); nor[k * 3 + 1] += N.getY(i); nor[k * 3 + 2] += N.getZ(i);
+  }
+  const n = first.length, uv = [], si = [], sw = [], tri = [];
+  for (let k = 0; k < n; k++) {
+    for (let j = 0; j < 3; j++) pos[k * 3 + j] /= cnt[k];
+    const l = Math.hypot(nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]) || 1; for (let j = 0; j < 3; j++) nor[k * 3 + j] /= l;
+    const i = first[k]; uv.push(T.getX(i), T.getY(i)); si.push(SI.getX(i), SI.getY(i), SI.getZ(i), SI.getW(i)); sw.push(SW.getX(i), SW.getY(i), SW.getZ(i), SW.getW(i));
+  }
+  for (let t = 0; t < ix.count; t += 3) { const a = remap[ix.getX(t)], b = remap[ix.getX(t + 1)], c = remap[ix.getX(t + 2)]; if (a !== b && b !== c && a !== c) tri.push(a, b, c); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4)); g.setIndex(tri);
+  return g;
+}
+
 /** Paint zones from skin weights: red = suit, green = accent (forearms, shoulders), blue = black (gloves, boots, head). */
 function prepareRider(gltf) {
   const scene = gltf.scene;
   let skinned = null;
   scene.traverse((o) => { if (o.isSkinnedMesh) skinned = o; });
   if (!skinned) throw new Error('rider model has no skinned mesh');
+  const full = skinned.geometry; skinned.geometry = simplify(full, .016); full.dispose();
   const geo = skinned.geometry, bones = skinned.skeleton.bones;
   const zoneOf = bones.map((b) => (/Hand|neck|Head|head/.test(b.name) || /^(Left|Right)(Leg|Foot|ToeBase)$/.test(b.name)) ? 2 : /ForeArm/.test(b.name) ? 1 : 0);
   const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, n = si.count, col = new Float32Array(n * 3);
@@ -351,12 +381,16 @@ function prepareRider(gltf) {
   return { scene, facesBack, scale: .44 / wp('LeftUpLeg').distanceTo(wp('LeftLeg')) };
 }
 
+let grain = null;
+function grainMap() { if (!grain) { grain = U.tGrainN.value.clone(); grain.repeat.set(16, 16); grain.needsUpdate = true; } return grain; }
 function suitMaterial(suitHex, accentHex) {
-  const m = physical({ vertexColors: true, roughness: .5, metalness: .05, clearcoat: .35, clearcoatRoughness: .35 }, .6);
+  const m = trackNormal(physical({ vertexColors: true, roughness: .46, metalness: 0, clearcoat: .3, clearcoatRoughness: .4, normalMap: grainMap() }, .9), .55);
   const u = { cSuit: { value: new THREE.Color(suitHex) }, cAccent: { value: new THREE.Color(accentHex) }, cBlack: { value: new THREE.Color('#141518') } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
-    sh.fragmentShader = 'uniform vec3 cSuit, cAccent, cBlack;\n' + sh.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = cSuit * vColor.r + cAccent * vColor.g + cBlack * vColor.b;');
+    Object.assign(sh.uniforms, { tNoise: U.tNoise, uNoise: U.uNoise, uRough: U.uRough });
+    sh.fragmentShader = 'uniform vec3 cSuit, cAccent, cBlack; uniform sampler2D tNoise; uniform float uNoise, uRough;\n' + sh.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = cSuit * vColor.r + cAccent * vColor.g + cBlack * vColor.b;\n vec4 wear = texture2D(tNoise, vNormalMapUv * .16); diffuseColor.rgb *= mix(1., .72 + .5 * wear.g, uNoise);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, .28 + .5 * wear.r, uRough);');
   };
   m.customProgramCacheKey = () => 'rider-zones';
   return m;
